@@ -1,0 +1,971 @@
+//! Voice control socket messages: builders for what we send, validated parsers for what the
+//! server sends. Op numbers and field names follow `dc_proto::voice_op` and
+//! `tools/voice-notes.md` (pinned build 667580).
+//!
+//! Parsing rules adapted from Serein `crates/discord-voice/src/transport.rs` (`endpoint`,
+//! `number`, `id`, `transition`, `acknowledges`), MIT OR Apache-2.0.
+use crate::rtp::Mode;
+use dc_proto::voice_op::VoiceOp;
+use serde_json::{Value, json};
+use std::net::IpAddr;
+
+/// Upper bound for one signaling message or binary frame (Serein's `MAX_SIGNAL`).
+pub(crate) const MAX_SIGNAL: usize = 64 * 1024;
+/// DAVE protocol version this client implements and requires.
+pub(crate) const DAVE_PROTOCOL_VERSION: u64 = 1;
+/// Discord's documented "disconnected" close code (kicked, moved, channel deleted). Not in
+/// the pinned bundle's list in `voice_op::close`; taken from Serein, which stops on it.
+pub(crate) const CLOSE_DISCONNECTED: u16 = 4014;
+
+/// Validates a voice gateway endpoint string (`host` or `host:port`) and returns `(host, port)`.
+/// Only non-empty `*.discord.media` hostnames are accepted so secrets and tokens never leave Discord media hosts.
+pub(crate) fn validate_endpoint_host(raw: &str) -> Result<(String, u16), &'static str> {
+    if raw.is_empty()
+        || raw.len() > 256
+        || raw.contains('/')
+        || raw.contains('\\')
+        || raw.contains('@')
+        || raw.contains('?')
+        || raw.contains('#')
+        || raw.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("Invalid Discord voice endpoint");
+    }
+    let url = url::Url::parse(&format!("wss://{raw}/?v=9"))
+        .map_err(|_| "Invalid Discord voice endpoint")?;
+    let host = url.host_str().ok_or("Missing Discord voice host")?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("Voice endpoint is outside Discord media");
+    }
+    if host.starts_with('[') || host.parse::<IpAddr>().is_ok() {
+        return Err("Voice endpoint is outside Discord media");
+    }
+    if host
+        .strip_suffix(".discord.media")
+        .is_none_or(|prefix| prefix.is_empty() || prefix.ends_with('.'))
+    {
+        return Err("Voice endpoint is outside Discord media");
+    }
+    let port = url.port_or_known_default().unwrap_or(443);
+    if port == 0 {
+        return Err("Invalid Discord voice endpoint");
+    }
+    Ok((host.to_string(), port))
+}
+
+/// `wss://<endpoint>/?v=9`. Like Serein, only `*.discord.media` hosts receive the token.
+pub(crate) fn endpoint_url(raw: &str) -> Result<String, &'static str> {
+    #[cfg(feature = "sim")]
+    if crate::sim::active() {
+        return crate::sim::endpoint_url(raw);
+    }
+    let (host, port) = validate_endpoint_host(raw)?;
+    if port == 443 {
+        Ok(format!("wss://{host}/?v=9"))
+    } else {
+        Ok(format!("wss://{host}:{port}/?v=9"))
+    }
+}
+
+fn op(op: VoiceOp, d: Value) -> String {
+    json!({"op": op as u8, "d": d}).to_string()
+}
+
+pub(crate) struct Ids<'a> {
+    pub server_id: u64,
+    pub channel_id: u64,
+    pub user_id: u64,
+    pub session_id: &'a str,
+    pub token: &'a str,
+}
+
+/// What a voice connection carries; the official client names the one stream it announces in
+/// identify after this (`getVideoStreamParameters` in module 754712).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Context {
+    /// A call: the camera is a "video" source.
+    Call,
+    /// A Go Live stream connection: the source is "screen".
+    Stream,
+}
+impl Context {
+    fn source(self) -> &'static str {
+        match self {
+            Self::Call => "video",
+            Self::Stream => "screen",
+        }
+    }
+}
+
+/// Op 0 with video support and the single simulcast layer (rid "100", quality 100) the
+/// official client announces.
+pub(crate) fn identify(ids: &Ids, context: Context) -> String {
+    op(
+        VoiceOp::Identify,
+        json!({
+            "server_id": ids.server_id.to_string(),
+            "channel_id": ids.channel_id.to_string(),
+            "user_id": ids.user_id.to_string(),
+            "session_id": ids.session_id,
+            "token": ids.token,
+            "max_dave_protocol_version": DAVE_PROTOCOL_VERSION,
+            "video": true,
+            "streams": [{"type": context.source(), "rid": "100", "quality": 100}],
+        }),
+    )
+}
+
+/// Op 7, after a dropped socket.
+pub(crate) fn resume(ids: &Ids, seq_ack: i64) -> String {
+    op(
+        VoiceOp::Resume,
+        json!({
+            "server_id": ids.server_id.to_string(),
+            "channel_id": ids.channel_id.to_string(),
+            "session_id": ids.session_id,
+            "token": ids.token,
+            "seq_ack": seq_ack,
+        }),
+    )
+}
+
+/// Op 3: `{t, seq_ack}` from server version 8; a bare value before that.
+pub(crate) fn heartbeat(nonce: u64, seq_ack: i64, server_version: u64) -> String {
+    if server_version >= 8 {
+        op(VoiceOp::Heartbeat, json!({"t": nonce, "seq_ack": seq_ack}))
+    } else {
+        op(VoiceOp::Heartbeat, json!(nonce))
+    }
+}
+
+/// Not in the pinned client: a client mod's codec filter (StreamingCodecDisabler) takes H264 out of what this client
+/// offers to encode (`encode: false`), as it rewrites the codec list before it is sent.
+static H264_ENCODE_DISABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Sets the filter above; the next codec list follows it.
+pub fn set_h264_encode_disabled(disabled: bool) {
+    H264_ENCODE_DISABLED.store(disabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The codec list of ops 1 and 14: Opus, then H264 with the official payload types (`101 + 2 * i`
+/// and the RTX type after it; priorities are 1000 times the position, module 921747 `ez`).
+fn codecs() -> Value {
+    let encode = !H264_ENCODE_DISABLED.load(std::sync::atomic::Ordering::Relaxed);
+    json!([
+        {"name": "opus", "type": "audio", "priority": 1000, "payload_type": crate::rtp::OPUS_PAYLOAD_TYPE},
+        {"name": "H264", "type": "video", "priority": 1000,
+         "payload_type": crate::rtp::H264_PAYLOAD_TYPE,
+         "rtx_payload_type": crate::rtp::H264_RTX_PAYLOAD_TYPE,
+         "encode": encode, "decode": true},
+    ])
+}
+
+/// Op 1 with our discovered external address and the Opus and H264 codecs.
+/// `selectProtocol` of module 921747 for UDP: `{protocol, data: {address, port, mode}, ...transport info, codecs,
+/// rtc_connection_id, experiments}`. `experiments` is what `_chooseExperiments` adds; every entry there opts into
+/// server behaviour behind a flag of the official media engine or an experiment this client has no reading of
+/// (`connection_log`, `fixed_keyframe_interval`, `voice_quality_scoring`, ...), so the list is empty.
+pub(crate) fn select_protocol(
+    address: IpAddr,
+    port: u16,
+    mode: Mode,
+    rtc_connection_id: &str,
+) -> String {
+    let address = address.to_string();
+    op(
+        VoiceOp::SelectProtocol,
+        json!({
+            "protocol": "udp",
+            "data": {"address": address, "port": port, "mode": mode.as_str()},
+            "address": address,
+            "port": port,
+            "mode": mode.as_str(),
+            "codecs": codecs(),
+            "rtc_connection_id": rtc_connection_id,
+            "experiments": [],
+        }),
+    )
+}
+
+/// Op 14, `updateSession`: the codec list again. The official client sends it only after an encoder or decoder
+/// fell back; this client's list does not change then, so only the tests build it.
+#[cfg(test)]
+pub(crate) fn session_update() -> String {
+    op(VoiceOp::SessionUpdate, json!({"codecs": codecs()}))
+}
+
+/// The `max_*` quality fields of a Go Live stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Limits {
+    pub bitrate: u32,
+    pub framerate: u32,
+    /// The size the share encodes.
+    pub width: u32,
+    pub height: u32,
+    /// `max_resolution`: the preset's box (`fixed`), or `None` for the source's own size (`source`, 0 x 0), as
+    /// `setDesktopEncodingOptions` of module 31595 sets `maxResolution`.
+    pub resolution: Option<(u32, u32)>,
+}
+
+/// Op 12 announcing our video source: `{audio_ssrc, video_ssrc, rtx_ssrc, streams}` with the
+/// official stream fields (`eq` in module 921747). `limits` adds `max_*` for Go Live; the official
+/// camera path leaves them out. `None` switches the source off (zero SSRCs, no streams).
+pub(crate) fn video(
+    audio_ssrc: u32,
+    source: Option<(u32, u32, Context, Option<Limits>)>,
+) -> String {
+    let (video_ssrc, rtx_ssrc, streams) = match source {
+        None => (0, 0, json!([])),
+        Some((video, rtx, context, limits)) => {
+            let mut stream = json!({"type": context.source(), "rid": "100", "ssrc": video,
+                "active": true, "quality": 100, "rtx_ssrc": rtx});
+            if let Some(limits) = limits {
+                stream["max_bitrate"] = limits.bitrate.into();
+                stream["max_framerate"] = limits.framerate.into();
+                stream["max_resolution"] = match limits.resolution {
+                    Some((width, height)) => {
+                        json!({"type": "fixed", "width": width, "height": height})
+                    }
+                    None => json!({"type": "source", "width": 0, "height": 0}),
+                };
+            }
+            (video, rtx, json!([stream]))
+        }
+    };
+    op(
+        VoiceOp::Video,
+        json!({"audio_ssrc": audio_ssrc, "video_ssrc": video_ssrc, "rtx_ssrc": rtx_ssrc, "streams": streams}),
+    )
+}
+
+/// Op 15 media sink wants: `{any: 100}` asks for every video source at full quality, `{any: 0}`
+/// for none (`e5` and `e7` in module 921747).
+pub(crate) fn media_sink_wants(any: u8) -> String {
+    op(VoiceOp::MediaSinkWants, json!({"any": any}))
+}
+
+/// Op 5. Flag 1 is microphone speech.
+pub(crate) fn speaking(speaking: bool, ssrc: u32) -> String {
+    op(
+        VoiceOp::Speaking,
+        json!({"speaking": u8::from(speaking), "delay": 0, "ssrc": ssrc}),
+    )
+}
+
+/// Op 5 with explicit flags: 2 is soundshare, the audio of a Go Live stream.
+pub(crate) fn speaking_flags(flags: u8, ssrc: u32) -> String {
+    op(
+        VoiceOp::Speaking,
+        json!({"speaking": flags, "delay": 0, "ssrc": ssrc}),
+    )
+}
+
+/// Op 32, `noRoute`: the media path found no route to the server.
+pub(crate) fn no_route() -> String {
+    op(VoiceOp::NoRoute, json!({}))
+}
+
+/// Op 33, `sfu-update` (servers of version 10): the media server to send to. `Ok(None)` is `primary: null`.
+pub(crate) fn sfu_update(data: &Value) -> Result<Option<(IpAddr, u16)>, &'static str> {
+    let primary = &data["primary"];
+    if primary.is_null() {
+        return Ok(None);
+    }
+    let ip = primary["ip"]
+        .as_str()
+        .and_then(|ip| ip.parse::<IpAddr>().ok())
+        .ok_or("Invalid SFU update address")?;
+    let port = primary["port"]
+        .as_u64()
+        .and_then(|port| u16::try_from(port).ok())
+        .filter(|port| *port != 0)
+        .ok_or("Invalid SFU update port")?;
+    Ok(Some((ip, port)))
+}
+
+/// Op 16, sent after READY to servers of version 6 and up.
+pub(crate) fn backend_version() -> String {
+    op(VoiceOp::VoiceBackendVersion, json!({}))
+}
+
+/// Op 23.
+pub(crate) fn transition_ready(transition_id: u16) -> String {
+    op(
+        VoiceOp::DaveTransitionReady,
+        json!({"transition_id": transition_id}),
+    )
+}
+
+/// Op 31.
+pub(crate) fn invalid_commit_welcome(transition_id: u16) -> String {
+    op(
+        VoiceOp::MlsInvalidCommitWelcome,
+        json!({"transition_id": transition_id}),
+    )
+}
+
+/// A parsed text frame: `{op, seq, d}`.
+pub(crate) struct Text {
+    pub op: Option<VoiceOp>,
+    pub raw_op: u64,
+    pub seq: Option<i64>,
+    pub d: Value,
+}
+pub(crate) fn parse_text(text: &str) -> Result<Text, &'static str> {
+    if text.len() > MAX_SIGNAL {
+        return Err("Voice signaling message too large");
+    }
+    let mut event: Value = serde_json::from_str(text).map_err(|_| "Invalid voice JSON")?;
+    let raw_op = event["op"].as_u64().ok_or("Malformed voice signaling op")?;
+    Ok(Text {
+        op: VoiceOp::from_u64(raw_op),
+        raw_op,
+        seq: event["seq"].as_i64(),
+        d: event["d"].take(),
+    })
+}
+
+/// A server binary frame: big-endian sequence number, op, payload.
+pub(crate) struct Binary<'a> {
+    pub seq: u16,
+    pub op: u8,
+    pub payload: &'a [u8],
+}
+pub(crate) fn parse_binary(bytes: &[u8]) -> Result<Binary<'_>, &'static str> {
+    if bytes.len() < 3 {
+        return Err("Truncated DAVE signaling");
+    }
+    if bytes.len() > MAX_SIGNAL {
+        return Err("DAVE signaling frame too large");
+    }
+    Ok(Binary {
+        seq: u16::from_be_bytes([bytes[0], bytes[1]]),
+        op: bytes[2],
+        payload: &bytes[3..],
+    })
+}
+
+pub(crate) fn number(data: &Value, key: &str) -> Result<u64, &'static str> {
+    data[key].as_u64().ok_or("Malformed voice signaling field")
+}
+/// Snowflakes travel as strings; zero is never a user.
+pub(crate) fn id(data: &Value, key: &str) -> Result<u64, &'static str> {
+    parse_id(&data[key])
+}
+fn parse_id(value: &Value) -> Result<u64, &'static str> {
+    value
+        .as_str()
+        .and_then(|v| v.parse().ok())
+        .filter(|v| *v != 0)
+        .ok_or("Malformed voice participant")
+}
+pub(crate) fn transition(data: &Value) -> Result<u16, &'static str> {
+    u16::try_from(number(data, "transition_id")?).map_err(|_| "Invalid voice transition")
+}
+
+/// Op 8.
+pub(crate) struct Hello {
+    pub interval_ms: u64,
+    pub version: u64,
+}
+/// `handleHello` of module 921747 on the desktop client (`isPlatformEmbedded`): the server's interval times the
+/// modifier (1, `setHeartbeatIntervalModifier` is never called), uncapped; servers of version 3 and older get a
+/// quarter of it. The 5 s cap (`eX`) is the web client's only. A missing `v` is 3 (`e.v ?? 3`).
+pub(crate) fn hello(data: &Value) -> Result<Hello, &'static str> {
+    let interval = data["heartbeat_interval"]
+        .as_f64()
+        .filter(|v| v.is_finite() && (100.0..=120_000.0).contains(v))
+        .ok_or("Invalid voice heartbeat interval")?;
+    let version = data["v"].as_u64().unwrap_or(3);
+    let interval = if version <= 3 {
+        interval * 0.25
+    } else {
+        interval
+    };
+    Ok(Hello {
+        interval_ms: interval as u64,
+        version,
+    })
+}
+
+/// Op 2.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Ready {
+    pub ssrc: u32,
+    /// Our video and RTX sources: from `streams[0]`, else `ssrc + 1` and `ssrc + 2` like the
+    /// official `_handleReady`.
+    pub video_ssrc: u32,
+    pub rtx_ssrc: u32,
+    pub ip: IpAddr,
+    pub port: u16,
+    pub mode: Mode,
+}
+pub(crate) fn ready(data: &Value) -> Result<Ready, &'static str> {
+    let ssrc = u32::try_from(number(data, "ssrc")?).map_err(|_| "Invalid voice SSRC")?;
+    let ip = data["ip"]
+        .as_str()
+        .ok_or("Missing voice server address")?
+        .parse()
+        .map_err(|_| "Invalid voice server address")?;
+    let port = u16::try_from(number(data, "port")?)
+        .ok()
+        .filter(|p| *p > 0)
+        .ok_or("Invalid voice server port")?;
+    let modes = data["modes"]
+        .as_array()
+        .ok_or("Missing voice encryption modes")?;
+    let mode = Mode::choose(modes.iter().filter_map(Value::as_str))
+        .ok_or("Required voice transport encryption is unavailable")?;
+    let first = data["streams"]
+        .as_array()
+        .and_then(|streams| streams.first());
+    let source = |key: &str| {
+        first
+            .and_then(|stream| stream[key].as_u64())
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|v| *v != 0)
+    };
+    let video_ssrc = source("ssrc").unwrap_or(ssrc.wrapping_add(1));
+    let rtx_ssrc = source("rtx_ssrc").unwrap_or(ssrc.wrapping_add(2));
+    Ok(Ready {
+        ssrc,
+        video_ssrc,
+        rtx_ssrc,
+        ip,
+        port,
+        mode,
+    })
+}
+
+/// Where a DAVE protocol version arrived (`er` of module 921747): op 4 (`init`), op 24 (`epoch`) or op 21
+/// (`transition`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DaveAt {
+    Init,
+    Epoch,
+    Transition,
+}
+impl DaveAt {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Init => "init",
+            Self::Epoch => "epoch",
+            Self::Transition => "transition",
+        }
+    }
+}
+
+/// `ea` of module 921747: a protocol version is an integer from 0 to 65535; anything else is an invalid DAVE
+/// message (`disconnectForInvalidDaveMessage`, close 4805).
+pub(crate) fn dave_version(value: &Value) -> Option<u16> {
+    value.as_u64().and_then(|v| u16::try_from(v).ok())
+}
+
+/// `_ensureDaveProtocolVersionAllowed` of module 921747: every version above 0 is taken; version 0 (no end-to-end
+/// encryption) only as the first version of a Stage channel (`"init" === i && !0 === a`, `a` the latched
+/// `GUILD_STAGE_VOICE` check). Any other 0 is a refused downgrade: the socket closes with 4804.
+pub(crate) fn dave_version_allowed(at: DaveAt, version: Option<u16>, stage: bool) -> bool {
+    match version {
+        None => false,
+        Some(0) => at == DaveAt::Init && stage,
+        Some(_) => true,
+    }
+}
+
+/// Op 4: the transport key, checked against the mode we selected. Its `dave_protocol_version` is read apart, with
+/// [`dave_version`] and [`dave_version_allowed`].
+pub(crate) fn session_description(
+    data: &mut Value,
+    selected: Mode,
+) -> Result<zeroize::Zeroizing<[u8; 32]>, &'static str> {
+    if data["mode"].as_str() != Some(selected.as_str()) {
+        return Err("Discord negotiated another voice encryption mode");
+    }
+    let values = data["secret_key"].take();
+    let values = values.as_array().ok_or("Missing voice transport key")?;
+    if values.len() != 32 {
+        return Err("Invalid voice transport key");
+    }
+    let mut key = zeroize::Zeroizing::new([0; 32]);
+    for (out, v) in key.iter_mut().zip(values) {
+        *out = v
+            .as_u64()
+            .and_then(|v| u8::try_from(v).ok())
+            .ok_or("Invalid voice transport key")?;
+    }
+    Ok(key)
+}
+
+/// `keyframe_interval` of op 4 or 14, in milliseconds. The official client passes it on only when it is set and not 0
+/// (`a.keyframe_interval&&this.emit("keyframe-interval", ...)` in module 921747).
+pub(crate) fn keyframe_interval(data: &Value) -> Option<u64> {
+    data["keyframe_interval"].as_u64().filter(|ms| *ms > 0)
+}
+
+/// Op 11: `user_ids`, bounded to the 64-participant limit of an end-to-end encrypted call. A Stage channel at DAVE
+/// protocol version 0 has no MLS group and no such limit (the official `client-connect` handler has none); the
+/// message size bound still holds.
+pub(crate) fn client_connect(data: &Value, unencrypted: bool) -> Result<Vec<u64>, &'static str> {
+    let ids = data["user_ids"]
+        .as_array()
+        .ok_or("Missing voice participants")?;
+    if !unencrypted && ids.len() > crate::dave::MAX_PARTICIPANTS {
+        return Err("Voice channel exceeds the 64 participant limit");
+    }
+    ids.iter().map(parse_id).collect()
+}
+
+/// Op 12 from another participant: their sources. No stream (SSRC 0) switches the source off.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RemoteVideo {
+    pub user: u64,
+    pub audio_ssrc: u32,
+    /// Video and RTX SSRC; `None` when the user stopped sending video.
+    pub video: Option<(u32, u32)>,
+    /// `max_resolution` and `max_framerate` of the source's stream: the height (`None` for the `source` type) and
+    /// the frames per second.
+    pub quality: Option<(Option<u32>, u32)>,
+}
+pub(crate) fn remote_video(data: &Value) -> Result<RemoteVideo, &'static str> {
+    let user = id(data, "user_id")?;
+    let ssrc = |value: &Value| {
+        value
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|v| *v != 0)
+    };
+    let audio_ssrc = ssrc(&data["audio_ssrc"]).unwrap_or(0);
+    // The quality 100 stream names the source (`_handleVideo`); without streams, video_ssrc and
+    // the SSRC after it.
+    let stream = data["streams"].as_array().and_then(|streams| {
+        streams
+            .iter()
+            .find(|s| s["quality"].as_u64().unwrap_or(100) == 100 && s["active"] != false)
+    });
+    let video = match stream {
+        Some(stream) => ssrc(&stream["ssrc"]).map(|video| {
+            (
+                video,
+                ssrc(&stream["rtx_ssrc"]).unwrap_or(video.wrapping_add(1)),
+            )
+        }),
+        None => ssrc(&data["video_ssrc"]).map(|video| {
+            (
+                video,
+                ssrc(&data["rtx_ssrc"]).unwrap_or(video.wrapping_add(1)),
+            )
+        }),
+    };
+    let quality = stream.and_then(|stream| {
+        let fps = u32::try_from(stream["max_framerate"].as_u64()?).ok()?;
+        let resolution = &stream["max_resolution"];
+        let height = if resolution["type"] == "source" {
+            None
+        } else {
+            Some(u32::try_from(resolution["height"].as_u64()?).ok()?)
+        };
+        Some((height, fps))
+    });
+    Ok(RemoteVideo {
+        user,
+        audio_ssrc,
+        video,
+        quality,
+    })
+}
+
+/// Whether a heartbeat acknowledgement names the latest outstanding nonce or one of the
+/// `missed` heartbeats sent before it; a late acknowledgement still proves liveness.
+pub(crate) fn acknowledges(awaiting: Option<u64>, missed: u8, nonce: Option<u64>) -> bool {
+    awaiting
+        .zip(nonce)
+        .is_some_and(|(latest, nonce)| latest.wrapping_sub(nonce) <= u64::from(missed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids() -> Ids<'static> {
+        Ids {
+            server_id: 1,
+            channel_id: 2,
+            user_id: 3,
+            session_id: "session",
+            token: "token",
+        }
+    }
+    fn parsed(text: &str) -> Value {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn endpoint_urls_carry_version_9_and_stay_on_discord_media() {
+        // The default wss port is implied.
+        assert_eq!(
+            endpoint_url("c-ams01-abcd.discord.media:443").unwrap(),
+            "wss://c-ams01-abcd.discord.media/?v=9"
+        );
+        assert_eq!(
+            endpoint_url("c-ams01-abcd.discord.media:2096").unwrap(),
+            "wss://c-ams01-abcd.discord.media:2096/?v=9"
+        );
+        assert_eq!(
+            endpoint_url("rotterdam1234.discord.media").unwrap(),
+            "wss://rotterdam1234.discord.media/?v=9"
+        );
+        for bad in [
+            "",
+            "evil.example:443",
+            "discord.media.evil.example",
+            "discord.media",
+            ".discord.media",
+            "127.0.0.1:443",
+            "x.discord.media:0",
+            "x.discord.media/../",
+            "user@x.discord.media",
+            "x.discord.media?v=1",
+            "wss://x.discord.media",
+        ] {
+            assert!(endpoint_url(bad).is_err(), "{bad}");
+            assert!(validate_endpoint_host(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            validate_endpoint_host("c-ams01-abcd.discord.media:443").unwrap(),
+            ("c-ams01-abcd.discord.media".into(), 443)
+        );
+        assert_eq!(
+            validate_endpoint_host("c-ams01-abcd.discord.media:2096").unwrap(),
+            ("c-ams01-abcd.discord.media".into(), 2096)
+        );
+        assert_eq!(
+            validate_endpoint_host("rotterdam1234.discord.media").unwrap(),
+            ("rotterdam1234.discord.media".into(), 443)
+        );
+    }
+
+    #[test]
+    fn identify_and_resume_fields() {
+        let identify = parsed(&identify(&ids(), Context::Call));
+        assert_eq!(identify["op"], 0);
+        let d = &identify["d"];
+        assert_eq!(d["server_id"], "1");
+        assert_eq!(d["channel_id"], "2");
+        assert_eq!(d["user_id"], "3");
+        assert_eq!(d["session_id"], "session");
+        assert_eq!(d["token"], "token");
+        assert_eq!(d["max_dave_protocol_version"], 1);
+        assert_eq!(d["video"], true);
+        assert_eq!(
+            d["streams"],
+            json!([{"type": "video", "rid": "100", "quality": 100}])
+        );
+        let stream = parsed(&super::identify(&ids(), Context::Stream));
+        assert_eq!(stream["d"]["streams"][0]["type"], "screen");
+
+        let resume = parsed(&resume(&ids(), 41));
+        assert_eq!(resume["op"], 7);
+        assert_eq!(resume["d"]["seq_ack"], 41);
+        assert_eq!(resume["d"]["channel_id"], "2");
+    }
+
+    #[test]
+    fn heartbeat_shape_follows_server_version() {
+        let modern = parsed(&heartbeat(5, 12, 8));
+        assert_eq!(modern, json!({"op": 3, "d": {"t": 5, "seq_ack": 12}}));
+        let legacy = parsed(&heartbeat(5, 12, 7));
+        assert_eq!(legacy, json!({"op": 3, "d": 5}));
+    }
+
+    #[test]
+    fn select_protocol_and_speaking() {
+        let select = parsed(&select_protocol(
+            "203.0.113.9".parse().unwrap(),
+            50_000,
+            Mode::Aes256GcmRtpSize,
+            "6c1f0f0e-3b7a-4c55-9a10-2f2b3c4d5e6f",
+        ));
+        assert_eq!(select["op"], 1);
+        assert_eq!(select["d"]["protocol"], "udp");
+        assert_eq!(
+            select["d"]["data"],
+            json!({"address": "203.0.113.9", "port": 50000, "mode": "aead_aes256_gcm_rtpsize"})
+        );
+        assert_eq!(select["d"]["address"], "203.0.113.9");
+        assert_eq!(select["d"]["port"], 50000);
+        assert_eq!(select["d"]["mode"], "aead_aes256_gcm_rtpsize");
+        assert_eq!(
+            select["d"]["rtc_connection_id"],
+            "6c1f0f0e-3b7a-4c55-9a10-2f2b3c4d5e6f"
+        );
+        assert_eq!(select["d"]["experiments"], json!([]));
+        assert_eq!(select["d"]["codecs"][0]["payload_type"], 120);
+        assert_eq!(
+            select["d"]["codecs"][1],
+            json!({"name": "H264", "type": "video", "priority": 1000, "payload_type": 101,
+                "rtx_payload_type": 102, "encode": true, "decode": true})
+        );
+        let update = parsed(&session_update());
+        assert_eq!(update["op"], 14);
+        assert_eq!(update["d"]["codecs"], select["d"]["codecs"]);
+        // `delay` is `getPacketDelay` of module 754712: 0 on the desktop client (`isPlatformEmbedded`).
+        assert_eq!(
+            parsed(&speaking(true, 9)),
+            json!({"op": 5, "d": {"speaking": 1, "delay": 0, "ssrc": 9}})
+        );
+        assert_eq!(
+            parsed(&transition_ready(4)),
+            json!({"op": 23, "d": {"transition_id": 4}})
+        );
+        assert_eq!(
+            parsed(&speaking_flags(2, 9)),
+            json!({"op": 5, "d": {"speaking": 2, "delay": 0, "ssrc": 9}})
+        );
+        assert_eq!(parsed(&invalid_commit_welcome(4))["op"], 31);
+        assert_eq!(parsed(&backend_version()), json!({"op": 16, "d": {}}));
+        assert_eq!(parsed(&no_route()), json!({"op": 32, "d": {}}));
+        assert_eq!(sfu_update(&json!({"primary": null})), Ok(None));
+        assert_eq!(
+            sfu_update(&json!({"primary": {"ip": "203.0.113.4", "port": 50002, "modes": []}})),
+            Ok(Some(("203.0.113.4".parse().unwrap(), 50002)))
+        );
+        assert!(sfu_update(&json!({"primary": {"ip": "nowhere", "port": 1}})).is_err());
+    }
+
+    #[test]
+    fn text_and_binary_frames() {
+        let text =
+            parse_text(r#"{"op":8,"seq":3,"d":{"v":8,"heartbeat_interval":13750.25}}"#).unwrap();
+        assert_eq!(text.op, Some(VoiceOp::Hello));
+        assert_eq!(text.seq, Some(3));
+        let hello = hello(&text.d).unwrap();
+        assert_eq!(
+            (hello.interval_ms, hello.version),
+            (13750, 8),
+            "the desktop client does not cap the interval"
+        );
+        let old = super::hello(&json!({"heartbeat_interval": 41250})).unwrap();
+        assert_eq!((old.interval_ms, old.version), (10312, 3));
+        assert!(super::hello(&json!({"heartbeat_interval": 10})).is_err());
+        assert!(super::hello(&json!({"heartbeat_interval": "x"})).is_err());
+        let unknown = parse_text(r#"{"op":99,"d":null}"#).unwrap();
+        assert_eq!((unknown.op, unknown.raw_op), (None, 99));
+        assert!(parse_text(r#"{"d":{}}"#).is_err());
+        assert!(parse_text("not json").is_err());
+
+        let frame = parse_binary(&[0x01, 0x02, 25, 9, 8]).unwrap();
+        assert_eq!(
+            (frame.seq, frame.op, frame.payload),
+            (0x0102, 25, &[9u8, 8][..])
+        );
+        assert!(parse_binary(&[0, 1]).is_err());
+        assert!(parse_binary(&vec![0; MAX_SIGNAL + 1]).is_err());
+    }
+
+    #[test]
+    fn ready_and_session_description() {
+        let data = json!({"ssrc": 42, "ip": "203.0.113.9", "port": 50001,
+            "modes": ["aead_xchacha20_poly1305_rtpsize", "aead_aes256_gcm_rtpsize", "xsalsa20_poly1305"]});
+        let ready = ready(&data).unwrap();
+        assert_eq!(ready.ssrc, 42);
+        assert_eq!(ready.port, 50001);
+        assert_eq!(ready.mode, Mode::Aes256GcmRtpSize);
+        let only_chacha = json!({"ssrc": 1, "ip": "203.0.113.9", "port": 1, "modes": ["aead_xchacha20_poly1305_rtpsize"]});
+        assert_eq!(
+            super::ready(&only_chacha).unwrap().mode,
+            Mode::XChaCha20Poly1305RtpSize
+        );
+        for bad in [
+            json!({"ssrc": 1, "ip": "203.0.113.9", "port": 1, "modes": ["xsalsa20_poly1305"]}),
+            json!({"ssrc": 1, "ip": "203.0.113.9", "port": 0, "modes": ["aead_aes256_gcm_rtpsize"]}),
+            json!({"ssrc": 1u64 << 33, "ip": "203.0.113.9", "port": 1, "modes": ["aead_aes256_gcm_rtpsize"]}),
+            json!({"ssrc": 1, "ip": "nowhere", "port": 1, "modes": ["aead_aes256_gcm_rtpsize"]}),
+        ] {
+            assert!(super::ready(&bad).is_err(), "{bad}");
+        }
+
+        let key: Vec<u8> = (0..32).collect();
+        let mut description = json!({"mode": "aead_aes256_gcm_rtpsize", "secret_key": key, "dave_protocol_version": 1});
+        let parsed = session_description(&mut description, Mode::Aes256GcmRtpSize).unwrap();
+        assert_eq!(parsed[31], 31);
+        assert!(
+            description["secret_key"].is_null(),
+            "key moved out of the JSON"
+        );
+        for (mut bad, mode) in [
+            (
+                json!({"mode": "aead_aes256_gcm_rtpsize", "secret_key": key, "dave_protocol_version": 1}),
+                Mode::XChaCha20Poly1305RtpSize,
+            ),
+            (
+                json!({"mode": "aead_aes256_gcm_rtpsize", "secret_key": [1, 2], "dave_protocol_version": 1}),
+                Mode::Aes256GcmRtpSize,
+            ),
+            (
+                json!({"mode": "aead_aes256_gcm_rtpsize", "secret_key": vec![256; 32], "dave_protocol_version": 1}),
+                Mode::Aes256GcmRtpSize,
+            ),
+        ] {
+            assert!(session_description(&mut bad, mode).is_err());
+        }
+    }
+
+    #[test]
+    fn dave_version_zero_is_only_a_stage_channels_first_version() {
+        use DaveAt::*;
+        assert_eq!(dave_version(&json!(0)), Some(0));
+        assert_eq!(dave_version(&json!(65535)), Some(65535));
+        for bad in [json!(65536), json!(-1), json!(1.5), json!("1"), Value::Null] {
+            assert_eq!(dave_version(&bad), None, "{bad}");
+        }
+        assert!(
+            dave_version_allowed(Init, Some(0), true),
+            "Stage starts unencrypted"
+        );
+        assert!(
+            !dave_version_allowed(Init, Some(0), false),
+            "a voice channel never does"
+        );
+        for at in [Epoch, Transition] {
+            assert!(
+                !dave_version_allowed(at, Some(0), true),
+                "a downgrade is refused even on Stage"
+            );
+            assert!(dave_version_allowed(at, Some(1), false));
+        }
+        assert!(dave_version_allowed(Init, Some(1), false));
+        assert!(!dave_version_allowed(Init, None, true));
+        assert_eq!(Transition.as_str(), "transition");
+    }
+
+    #[test]
+    fn video_announcements_and_sink_wants() {
+        let on = parsed(&video(7, Some((8, 9, Context::Call, None))));
+        assert_eq!(
+            on,
+            json!({"op": 12, "d": {"audio_ssrc": 7, "video_ssrc": 8, "rtx_ssrc": 9, "streams": [
+                {"type": "video", "rid": "100", "ssrc": 8, "active": true, "quality": 100, "rtx_ssrc": 9}]}})
+        );
+        let limits = Limits {
+            bitrate: 2_500_000,
+            framerate: 30,
+            width: 1280,
+            height: 720,
+            resolution: Some((1280, 720)),
+        };
+        let live = parsed(&video(7, Some((8, 9, Context::Stream, Some(limits)))));
+        let stream = &live["d"]["streams"][0];
+        assert_eq!(stream["type"], "screen");
+        assert_eq!(stream["max_bitrate"], 2_500_000);
+        assert_eq!(stream["max_framerate"], 30);
+        assert_eq!(
+            stream["max_resolution"],
+            json!({"type": "fixed", "width": 1280, "height": 720})
+        );
+        // A share of the source's own size names no box, whatever it encodes.
+        let source = Limits {
+            width: 2560,
+            height: 1440,
+            resolution: None,
+            ..limits
+        };
+        let live = parsed(&video(7, Some((8, 9, Context::Stream, Some(source)))));
+        assert_eq!(
+            live["d"]["streams"][0]["max_resolution"],
+            json!({"type": "source", "width": 0, "height": 0})
+        );
+        assert_eq!(
+            parsed(&video(7, None)),
+            json!({"op": 12, "d": {"audio_ssrc": 7, "video_ssrc": 0, "rtx_ssrc": 0, "streams": []}})
+        );
+        assert_eq!(
+            parsed(&media_sink_wants(100)),
+            json!({"op": 15, "d": {"any": 100}})
+        );
+    }
+
+    #[test]
+    fn a_watched_stream_says_what_it_sends_at_most() {
+        let fixed = json!({"user_id": "5", "audio_ssrc": 10, "streams": [{"type": "screen", "rid": "100",
+            "ssrc": 50, "rtx_ssrc": 51, "quality": 100, "active": true, "max_framerate": 60,
+            "max_resolution": {"type": "fixed", "width": 2560, "height": 1440}}]});
+        assert_eq!(
+            remote_video(&fixed).unwrap().quality,
+            Some((Some(1440), 60))
+        );
+        let source = json!({"user_id": "5", "audio_ssrc": 10, "streams": [{"type": "screen", "rid": "100",
+            "ssrc": 50, "rtx_ssrc": 51, "quality": 100, "active": true, "max_framerate": 30,
+            "max_resolution": {"type": "source", "width": 0, "height": 0}}]});
+        assert_eq!(remote_video(&source).unwrap().quality, Some((None, 30)));
+        let silent = json!({"user_id": "5", "audio_ssrc": 10, "video_ssrc": 11, "rtx_ssrc": 12});
+        assert_eq!(remote_video(&silent).unwrap().quality, None);
+    }
+
+    #[test]
+    fn ready_streams_and_remote_video() {
+        let base = |streams: Value| {
+            let mut data = json!({"ssrc": 42, "ip": "203.0.113.9", "port": 1, "modes": ["aead_aes256_gcm_rtpsize"]});
+            data["streams"] = streams;
+            data
+        };
+        let named = ready(&base(
+            json!([{"type": "video", "rid": "100", "ssrc": 50, "rtx_ssrc": 60, "quality": 100}]),
+        ))
+        .unwrap();
+        assert_eq!((named.video_ssrc, named.rtx_ssrc), (50, 60));
+        let fallback = ready(&base(json!([]))).unwrap();
+        assert_eq!((fallback.video_ssrc, fallback.rtx_ssrc), (43, 44));
+
+        let user = json!({"user_id": "5", "audio_ssrc": 10, "video_ssrc": 11, "rtx_ssrc": 12,
+            "streams": [{"ssrc": 11, "rtx_ssrc": 12, "quality": 100, "active": true}]});
+        assert_eq!(
+            remote_video(&user).unwrap(),
+            RemoteVideo {
+                user: 5,
+                audio_ssrc: 10,
+                video: Some((11, 12)),
+                quality: None,
+            }
+        );
+        let off = json!({"user_id": "5", "audio_ssrc": 10, "video_ssrc": 0, "streams": []});
+        assert_eq!(remote_video(&off).unwrap().video, None);
+        let bare = json!({"user_id": "5", "audio_ssrc": 10, "video_ssrc": 20});
+        assert_eq!(remote_video(&bare).unwrap().video, Some((20, 21)));
+        assert!(remote_video(&json!({"audio_ssrc": 1})).is_err());
+    }
+
+    #[test]
+    fn participants_and_acknowledgements() {
+        assert_eq!(
+            client_connect(&json!({"user_ids": ["5", "6"]}), false).unwrap(),
+            [5, 6]
+        );
+        assert!(client_connect(&json!({"user_ids": ["0"]}), false).is_err());
+        assert!(
+            client_connect(&json!({"user_ids": [5]}), false).is_err(),
+            "snowflakes are strings"
+        );
+        let many: Vec<String> = (1..=65).map(|i| i.to_string()).collect();
+        assert!(client_connect(&json!({ "user_ids": many }), false).is_err());
+        assert_eq!(
+            client_connect(&json!({ "user_ids": many }), true).map(|ids| ids.len()),
+            Ok(65),
+            "a Stage channel at version 0 has no MLS group to bound"
+        );
+        assert_eq!(id(&json!({"user_id": "77"}), "user_id"), Ok(77));
+        assert_eq!(
+            transition(&json!({"transition_id": 70000})),
+            Err("Invalid voice transition")
+        );
+
+        assert!(acknowledges(Some(5), 0, Some(5)));
+        assert!(
+            acknowledges(Some(5), 1, Some(4)),
+            "late ack of the missed one"
+        );
+        assert!(!acknowledges(Some(5), 0, Some(4)), "stale duplicate");
+        assert!(!acknowledges(None, 0, Some(5)));
+        assert!(!acknowledges(Some(5), 0, None));
+    }
+}
