@@ -1,17 +1,22 @@
 <div align="center">
 
+<img src="app/assets/branding/gravity/app/gravity_256.png" alt="Gravity logo" width="144">
+
 # Gravity
 
-**A native Discord desktop client written in Rust. No Electron, no browser engine for the interface, the same look.**
+**Discord, rebuilt as a native desktop app.**
 
-![Version](https://img.shields.io/badge/version-1.0.0-5865F2?style=for-the-badge)
-![Platform](https://img.shields.io/badge/platform-Windows-5865F2?style=for-the-badge&logo=windows&logoColor=white)
-![Built with](https://img.shields.io/badge/Rust%20%2B%20GPUI-2b2b2b?style=for-the-badge&logo=rust&logoColor=white)
-![License](https://img.shields.io/badge/license-GPL--3.0--or--later-2b2b2b?style=for-the-badge)
+A Rust client for Windows, drawn with GPUI. Familiar screens, voice and video, and the features you expect, without an Electron interface.
 
-**[What it is](#what-it-is) · [Your data](#your-account-and-your-data) · [Plugins](#built-in-plugins) · [Status](#status) · [Features](#features) · [Install](#install) · [Updates](#automatic-updates) · [Building](#building-from-source) · [Layout](#project-layout) · [Contributing](#contributing) · [License](#license)**
+[![Windows](https://img.shields.io/badge/Windows-x64-5865F2?style=flat-square)](#install)
+[![Rust + GPUI](https://img.shields.io/badge/Rust-%2B%20GPUI-242424?style=flat-square&logo=rust&logoColor=white)](#building-from-source)
+[![License](https://img.shields.io/badge/License-GPL--3.0--or--later-242424?style=flat-square)](#license)
+
+**[Download](https://github.com/admissble/Gravity/releases) · [Features](#features) · [Screenshots](#screenshots) · [Privacy](#your-account-and-your-data) · [Plugins](#built-in-plugins) · [Build](#building-from-source)**
 
 </div>
+
+![Gravity desktop client](docs/media/hero.webp)
 
 > [!WARNING]
 > **Unofficial client.** Gravity is not made or endorsed by Discord, and third-party clients are against Discord's terms: using one is your own decision, on your own account.
