@@ -38,7 +38,7 @@ analytics service, so there is nothing of yours that we receive, keep or could s
     client information, no system language or time zone, no Discord referer), no cookies and no token. Such a site
     sees your IP address and the address that was asked for. Two official headers remain, as in the official app:
     video and Spotify players in a web view send the referer `https://discord.com/`, and the Spotify connection for
-    Listen Along sends the origin `https://discordapp.com` ([PRIVACY.md](PRIVACY.md)).
+    Listen Along sends the origin `https://discordapp.com` ([PRIVACY.md](../PRIVACY.md)).
 - **What Discord receives:**
   - What it needs to work: your messages, actions and presence.
   - The same client-information header the official app sends: Windows version, system language, client version.
@@ -46,19 +46,19 @@ analytics service, so there is nothing of yours that we receive, keep or could s
   - Two buttons send diagnostics to Discord, and only when you use them: the Game Overlay's Report a Problem form and
     Upload Logs.
   - What the official app's protocol also sends: the experiments request before login, gateway heartbeats that say
-    whether the app is in use, and which GIF you picked from the picker. [PRIVACY.md](PRIVACY.md) lists them.
+    whether the app is in use, and which GIF you picked from the picker. [PRIVACY.md](../PRIVACY.md) lists them.
 - **Your token:**
   - **Where it is kept:** in Windows Credential Manager, encrypted by Windows for your user account. It is never
     kept in gravity's own files, logs or backups.
   - **Where it goes:** only to Discord. Picture and file downloads, plugin services and update checks never carry it.
 - **Plugins:**
   - Every plugin is off until you turn it on, except MessageClickActions, which talks only to Discord.
-  - The few plugins that use another service say so in the list below and in [PRIVACY.md](PRIVACY.md). For example,
+  - The few plugins that use another service say so in the list below and in [PRIVACY.md](../PRIVACY.md). For example,
     Translate+ sends a message's text to Google's translation service when you click Translate.
 - **On your PC:** settings, a start cache (your server list and the last channel's recent messages) and picture
   caches, in `%LOCALAPPDATA%\gravity`. Logs are written only while Debug Logging is on (nightly tester builds always
   keep one), plus a crash log if the app crashes. Nothing is uploaded unless you click Upload Logs.
-- **Open source:** every statement here can be checked in the code. [PRIVACY.md](PRIVACY.md) lists each kind of
+- **Open source:** every statement here can be checked in the code. [PRIVACY.md](../PRIVACY.md) lists each kind of
   connection the app makes and what it receives.
 
 | Destination | Why | On by default? |
@@ -109,7 +109,7 @@ gravity ships native ports of popular [Vencord](https://github.com/Vendicated/Ve
 
 **Credit:** every port is a rewrite of a Vencord or Equicord plugin and follows its behaviour, so each one is a
 derivative of that plugin and keeps its licence: GPL-3.0-or-later, the same as gravity. The authors column below
-names the people each original credits in its `authors` field, and [PLUGINS.md](PLUGINS.md) gives the source file
+names the people each original credits in its `authors` field, and [PLUGINS.md](../PLUGINS.md) gives the source file
 each port follows. MuteChannelMentions is a user plugin by ShaggyLorean. Thanks to these authors and to everyone who
 contributed to the two projects:
 
@@ -118,8 +118,8 @@ contributed to the two projects:
   GPL-3.0-or-later.
 
 **Coverage:** 281 plugins are ported. 17 more are things gravity already does without a plugin, and 49 are
-planned and not listed here. [PLUGINS.md](PLUGINS.md) has the full status table, with each plugin's source and settings.
-Plugin names are the ones the Plugins page shows. Plugins marked † can reach a site outside Discord once turned on; [PRIVACY.md](PRIVACY.md) says what each one sends.
+planned and not listed here. [PLUGINS.md](../PLUGINS.md) has the full status table, with each plugin's source and settings.
+Plugin names are the ones the Plugins page shows. Plugins marked † can reach a site outside Discord once turned on; [PRIVACY.md](../PRIVACY.md) says what each one sends.
 
 <details>
 <summary><b>The 281 ported plugins</b></summary>
@@ -427,7 +427,7 @@ gravity is **pre-1.0 and Windows only**. 0.3.0 is its first public release.
 
 - **Parity:** no screen is formally green yet. Pixel differences and layout probes are measured per screen; matching
   probes alone do not count as full parity.
-- **[PLUGINS.md](PLUGINS.md):** the status of every built-in plugin.
+- **[PLUGINS.md](../PLUGINS.md):** the status of every built-in plugin.
 
 ### Known missing or incomplete
 
@@ -698,8 +698,8 @@ docs/             installer notes and screenshots
 
 More about the project:
 
-- [PLUGINS.md](PLUGINS.md): the built-in plugins.
-- [PRIVACY.md](PRIVACY.md): what is sent where, and what stays on your PC.
+- [PLUGINS.md](../PLUGINS.md): the built-in plugins.
+- [PRIVACY.md](../PRIVACY.md): what is sent where, and what stays on your PC.
 
 ## Contributing
 
@@ -718,7 +718,7 @@ If you want to contribute, a few rules keep the project what it is:
 ## License
 
 gravity is free software under the GNU General Public License, version 3 or (at your option) any later version. See
-[LICENSE](LICENSE). Anyone may use, change and share it; a changed version that is shared must stay open under the
+[LICENSE](../LICENSE). Anyone may use, change and share it; a changed version that is shared must stay open under the
 same terms.
 
 ## Credits and attributions
