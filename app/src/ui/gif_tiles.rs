@@ -37,7 +37,7 @@ static PAINT_ERRORS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 static LAST_BOUNDS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Decoded frames of every tile on screen together (posters, the frame shown and the frames decoded ahead).
-const TOTAL_DECODED: usize = 64 * 1024 * 1024;
+const TOTAL_DECODED: usize = 16 * 1024 * 1024;
 /// Maximum frames in a looping tile eligible for in-memory playback caching after round 1.
 const MAX_CACHED_LOOP_FRAMES: usize = 240;
 /// Maximum decoded RGBA bytes kept for one cached looping tile (small avatars, icons, and decorations).

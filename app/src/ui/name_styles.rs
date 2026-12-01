@@ -613,6 +613,37 @@ fn next_animation_state(
     }
 }
 
+fn schedule_animation_wake(window: &mut Window, cx: &App) {
+    thread_local! {
+        static NEXT_WAKE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+    }
+    let frame_step = Duration::from_secs_f32((1.0 / FRAMES_PER_SECOND).max(1.0 / 60.0));
+    let due = Instant::now() + frame_step;
+    let should_spawn = NEXT_WAKE.with(|slot| match slot.get() {
+        Some(existing) if existing <= due => false,
+        _ => {
+            slot.set(Some(due));
+            true
+        }
+    });
+    if !should_spawn {
+        return;
+    }
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(frame_step).await;
+            let _ = cx.update(|window, _| {
+                NEXT_WAKE.with(|slot| {
+                    if slot.get().is_some_and(|existing| existing <= Instant::now()) {
+                        slot.set(None);
+                    }
+                });
+                window.refresh();
+            });
+        })
+        .detach();
+}
+
 fn advance_animation(
     state: &mut ActiveAnimation,
     cycle: f32,
@@ -1124,8 +1155,8 @@ impl Element for NameText {
             if let Some((picked, at, keep_ticking)) = picked {
                 let _ = window.paint_image(target, target, Corners::default(), picked, at, false);
                 drawn = true;
-                if keep_ticking {
-                    window.request_animation_frame();
+                if keep_ticking && window.is_window_active() {
+                    schedule_animation_wake(window, cx);
                 }
             }
         }

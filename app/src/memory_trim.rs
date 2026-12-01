@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static LAST_TRIM_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_IDLE_TRIM_MS: AtomicU64 = AtomicU64::new(0);
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -55,5 +56,24 @@ pub fn trim_idle() {
             usize::MAX,
             SETPROCESSWORKINGSETSIZEEX_FLAGS(0),
         );
+    }
+}
+
+/// Periodically compact the heap and trim unused working-set pages on Windows (rate-limited to 60 s).
+pub fn trim_idle_periodic() {
+    #[cfg(windows)]
+    {
+        let now = now_ms();
+        let prev = LAST_IDLE_TRIM_MS.load(Ordering::Relaxed);
+        if now.saturating_sub(prev) < 60_000 {
+            return;
+        }
+        if LAST_IDLE_TRIM_MS
+            .compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        trim_idle();
     }
 }

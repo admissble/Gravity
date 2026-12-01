@@ -1550,7 +1550,7 @@ impl Element for Inline {
                     // Chromium snaps replaced images to whole pixels.
                     let area =
                         Bounds::new(point(left.round(), top.round()), gpui::size(*size, *size));
-                    let frame = crate::ui::frame_clock::frame_index(&data, window);
+                    let frame = crate::ui::frame_clock::frame_index(&data, window, cx);
                     let _ = window.paint_image(area, area, Corners::default(), data, frame, false);
                 }
                 continue;
@@ -1675,7 +1675,7 @@ impl Element for Inline {
                             (top + style.top + (style.height - *image_size) / 2.).round(),
                         );
                         let area = Bounds::new(at, gpui::size(*image_size, *image_size));
-                        let frame = crate::ui::frame_clock::frame_index(&data, window);
+                        let frame = crate::ui::frame_clock::frame_index(&data, window, cx);
                         let _ =
                             window.paint_image(area, area, Corners::default(), data, frame, false);
                     }

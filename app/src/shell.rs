@@ -234,9 +234,21 @@ impl Shell {
         ];
         self.screen = Screen::Main(root);
         self._pump = Some(cx.spawn_in(window, async move |this, cx| {
-            while let Some(update) = update_rx.recv().await {
+            let mut batch = Vec::with_capacity(16);
+            while let Some(first) = update_rx.recv().await {
+                batch.push(first);
+                while batch.len() < 64 {
+                    match update_rx.try_recv() {
+                        Ok(next) => batch.push(next),
+                        Err(_) => break,
+                    }
+                }
                 if this
-                    .update_in(cx, |this, window, cx| this.route(update, window, cx))
+                    .update_in(cx, |this, window, cx| {
+                        for update in batch.drain(..) {
+                            this.route(update, window, cx);
+                        }
+                    })
                     .is_err()
                 {
                     return;

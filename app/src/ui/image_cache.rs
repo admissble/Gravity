@@ -16,10 +16,10 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// Target for decoded pictures. Visible images remain protected even above this limit.
-pub(super) const BUDGET: usize = 6 * 1024 * 1024;
+pub(super) const BUDGET: usize = 4 * 1024 * 1024;
 /// A picture not painted for this long is dropped even when the cache is under its budget, so a view that was closed
 /// gives its memory back.
-pub(super) const IDLE_AFTER: Duration = Duration::from_secs(12);
+pub(super) const IDLE_AFTER: Duration = Duration::from_secs(10);
 /// How often the cache looks at what was painted.
 const PERIOD: Duration = Duration::from_secs(2);
 
@@ -191,8 +191,9 @@ thread_local! {
 /// and the picture's atlas texture. Whether a later sweep may still have something to drop.
 pub(super) fn sweep(cx: &mut App) -> bool {
     let now = Instant::now();
-    let (dropped, more) = CACHE.with(|cache| {
+    let (dropped, more, needs_full_reconcile) = CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
+        let mut saw_partial = false;
         for (window, pictures) in gpui::take_painted_images() {
             let items = pictures.into_iter().map(|(image, render)| {
                 let bytes = render_bytes(&render);
@@ -201,6 +202,7 @@ pub(super) fn sweep(cx: &mut App) -> bool {
             if super::regions::take_full_paint(window) {
                 cache.painted(window, items, now);
             } else {
+                saw_partial = true;
                 cache.painted_merged(window, items, now);
             }
         }
@@ -209,7 +211,11 @@ pub(super) fn sweep(cx: &mut App) -> bool {
             .on_screen
             .retain(|id, _| windows.iter().any(|w| w.window_id().as_u64() == *id));
         let dropped = cache.evict(now);
-        (dropped, cache.has_unprotected())
+        // Partial paints monotonically merge newly painted images into `on_screen` so cached regions never lose
+        // textures. If scrolled-off images push decoded memory well past budget, trigger one full region reconcile
+        // so the next sweep can safely evict off-screen textures.
+        let needs_full_reconcile = saw_partial && dropped.is_empty() && cache.used > cache.budget * 3;
+        (dropped, cache.has_unprotected(), needs_full_reconcile)
     });
     let dropped_any = !dropped.is_empty();
     for (image, render) in dropped {
@@ -218,6 +224,10 @@ pub(super) fn sweep(cx: &mut App) -> bool {
     }
     if dropped_any {
         crate::memory_trim::trim_working_set();
+    }
+    if needs_full_reconcile {
+        super::regions::notify_all(cx);
+        return true;
     }
     more
 }

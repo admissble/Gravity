@@ -36,7 +36,7 @@ pub const NON_GAMES_CDN_URL: &str = "https://cdn.discordapp.com/detectables/non-
 pub const BLOCKLIST_ROUTE: &str = "/games/detectable/exclusions";
 
 /// What one scan found.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GameScan {
     pub spotify_running: bool,
     pub games: Vec<Detected>,
@@ -61,7 +61,7 @@ pub enum DueFetch {
 
 #[derive(Default)]
 struct Shared {
-    lists: Detectables,
+    lists: Arc<Detectables>,
     generation: u64,
     games_from_net: bool,
     non_games_from_net: bool,
@@ -366,13 +366,14 @@ impl Runtime {
             _ => self.meta.non_games = entry,
         }
         if let Ok(mut shared) = self.shared.lock() {
+            let lists = Arc::make_mut(&mut shared.lists);
             match known {
                 GAMES_KEY => {
-                    shared.lists.games = (*games).clone();
+                    lists.games = (*games).clone();
                     shared.games_from_net = true;
                 }
                 _ => {
-                    shared.lists.non_games = (*games).clone();
+                    lists.non_games = (*games).clone();
                     shared.non_games_from_net = true;
                 }
             }
@@ -411,17 +412,18 @@ impl Runtime {
             _ => self.meta.blocklist = entry,
         }
         if let Ok(mut shared) = self.shared.lock() {
+            let lists = Arc::make_mut(&mut shared.lists);
             match known {
                 GAMES_KEY => {
-                    shared.lists.games = DetectableGame::list_from_json(body);
+                    lists.games = DetectableGame::list_from_json(body);
                     shared.games_from_net = true;
                 }
                 NON_GAMES_KEY => {
-                    shared.lists.non_games = DetectableGame::list_from_json(body);
+                    lists.non_games = DetectableGame::list_from_json(body);
                     shared.non_games_from_net = true;
                 }
                 _ => {
-                    shared.lists.blocklist = Blocklist::from_json(body);
+                    lists.blocklist = Blocklist::from_json(body);
                     shared.blocklist_from_net = true;
                 }
             }
@@ -444,7 +446,7 @@ impl Runtime {
     /// `setGameCandidateOverrides`: the games added by hand, as `(path, name)`.
     pub fn set_overrides(&self, overrides: Vec<(String, String)>) {
         if let Ok(mut shared) = self.shared.lock() {
-            shared.lists.overrides = overrides;
+            Arc::make_mut(&mut shared.lists).overrides = overrides;
             shared.generation = shared.generation.wrapping_add(1);
         }
         notify_wake(&self.wake);
@@ -463,25 +465,31 @@ impl Runtime {
             .name("game-scan".into())
             .spawn(move || {
                 let mut seen_generation = u64::MAX;
-                let mut cached_lists = Detectables::default();
+                let mut cached_lists = Arc::new(Detectables::default());
                 let mut cached_index = dc_detect::Index::default();
+                let mut last_scan: Option<GameScan> = None;
                 loop {
                     let seq = wake.0.lock().map_or(0, |s| *s);
+                    let mut lists_changed = false;
                     if let Ok(guard) = shared.lock()
                         && guard.generation != seen_generation
                     {
-                        cached_lists = guard.lists.clone();
+                        cached_lists = Arc::clone(&guard.lists);
                         seen_generation = guard.generation;
+                        lists_changed = true;
                         drop(guard);
                         cached_index =
                             dc_detect::Index::build(&cached_lists, dc_detect::matcher::WINDOWS);
                     }
                     let scan = scan_with(&cached_lists, &cached_index);
-                    if updates
-                        .send(crate::net::Update::Games(Box::new(scan)))
-                        .is_err()
-                    {
-                        return;
+                    if lists_changed || last_scan.as_ref() != Some(&scan) {
+                        last_scan = Some(scan.clone());
+                        if updates
+                            .send(crate::net::Update::Games(Box::new(scan)))
+                            .is_err()
+                        {
+                            return;
+                        }
                     }
                     if let Ok(guard) = wake.0.lock()
                         && *guard == seq
@@ -525,23 +533,23 @@ fn load_disk_cache_into(shared: &Mutex<Shared>, wake: &WakeSignal) {
         .map(Blocklist::from_json);
     let mut updated = false;
     if let Ok(mut guard) = shared.lock() {
-        if !guard.games_from_net
-            && let Some(games) = games
-        {
-            guard.lists.games = games;
-            updated = true;
-        }
-        if !guard.non_games_from_net
-            && let Some(non_games) = non_games
-        {
-            guard.lists.non_games = non_games;
-            updated = true;
-        }
-        if !guard.blocklist_from_net
-            && let Some(blocklist) = blocklist
-        {
-            guard.lists.blocklist = blocklist;
-            updated = true;
+        let take_games = !guard.games_from_net && games.is_some();
+        let take_non_games = !guard.non_games_from_net && non_games.is_some();
+        let take_blocklist = !guard.blocklist_from_net && blocklist.is_some();
+        if take_games || take_non_games || take_blocklist {
+            let lists = Arc::make_mut(&mut guard.lists);
+            if take_games && let Some(games) = games {
+                lists.games = games;
+                updated = true;
+            }
+            if take_non_games && let Some(non_games) = non_games {
+                lists.non_games = non_games;
+                updated = true;
+            }
+            if take_blocklist && let Some(blocklist) = blocklist {
+                lists.blocklist = blocklist;
+                updated = true;
+            }
         }
         if updated {
             guard.generation = guard.generation.wrapping_add(1);

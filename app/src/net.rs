@@ -685,6 +685,9 @@ fn same_length_again(url: &str, length: usize) -> bool {
         seen.remove(url);
         return true;
     }
+    if seen.len() >= 256 {
+        seen.clear();
+    }
     seen.insert(url.to_owned(), length);
     false
 }

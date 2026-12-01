@@ -2228,6 +2228,24 @@ impl Root {
             Update::Image { .. } => Some("img_first_recv"),
             _ => None,
         };
+        let affects_data = match &update {
+            Update::Spinner(_) | Update::PushToTalk(_) | Update::Games(_) => false,
+            Update::Dispatch { name, .. } if name == "TYPING_START" => false,
+            _ => true,
+        };
+        let affects_badge = match &update {
+            Update::Image { .. }
+            | Update::Images(_)
+            | Update::Spinner(_)
+            | Update::PushToTalk(_)
+            | Update::Games(_) => false,
+            Update::Dispatch { name, .. }
+                if matches!(name.as_str(), "TYPING_START" | "PRESENCE_UPDATE") =>
+            {
+                false
+            }
+            _ => true,
+        };
         let applying = std::time::Instant::now();
         self.apply_update(update, cx);
         if let Some(stage) = stage {
@@ -2238,10 +2256,14 @@ impl Root {
                 _ => {}
             }
         }
-        self.data_revision += 1;
+        if affects_data {
+            self.data_revision += 1;
+        }
         self.splash_check();
         // Native indicators must update even while the window is hidden and not rendering.
-        self.refresh_notification_badge_soon(cx);
+        if affects_badge {
+            self.refresh_notification_badge_soon(cx);
+        }
     }
 
     fn apply_update(&mut self, update: Update, cx: &mut Context<Self>) {
@@ -2772,12 +2794,41 @@ impl Root {
                     self.select(joined, None);
                 }
                 if name == "TYPING_START" {
-                    // Redraw when the notice runs out.
+                    let cid = data["channel_id"]
+                        .as_str()
+                        .and_then(|id| id.parse::<Id>().ok());
+                    if cid != self.channel {
+                        return;
+                    }
+                    // Redraw the composer when the notice runs out.
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(TYPING_DURATION).await;
-                        let _ = this.update(cx, |_, cx| cx.notify());
+                        let _ = this.update(cx, |_, cx| {
+                            if !regions::wake_kinds(cx, &[regions::Kind::Composer]) {
+                                cx.notify();
+                            }
+                        });
                     })
                     .detach();
+                    if !regions::wake_kinds(cx, &[regions::Kind::Composer]) {
+                        cx.notify();
+                    }
+                    return;
+                }
+                if name == "PRESENCE_UPDATE"
+                    && data["user"].get("avatar").is_none()
+                    && regions::wake_kinds(
+                        cx,
+                        &[
+                            regions::Kind::Members,
+                            regions::Kind::Sidebar,
+                            regions::Kind::Header,
+                            regions::Kind::DmProfile,
+                            regions::Kind::Friends,
+                        ],
+                    )
+                {
+                    return;
                 }
             }
             Update::Messages {

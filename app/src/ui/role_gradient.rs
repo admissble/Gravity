@@ -164,15 +164,18 @@ pub(super) fn circle(colors: &RoleColors, diameter: u32, opacity: f32) -> Arc<Re
         opacity.to_bits(),
     );
     CACHE.with(|cache| {
-        cache
-            .borrow_mut()
-            .entry(key)
-            .or_insert_with(|| {
-                Arc::new(RenderImage::new(vec![Frame::new(circle_pixels(
-                    colors, diameter, opacity,
-                ))]))
-            })
-            .clone()
+        let mut cache = cache.borrow_mut();
+        if let Some(existing) = cache.get(&key) {
+            return existing.clone();
+        }
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        let image = Arc::new(RenderImage::new(vec![Frame::new(circle_pixels(
+            colors, diameter, opacity,
+        ))]));
+        cache.insert(key, image.clone());
+        image
     })
 }
 

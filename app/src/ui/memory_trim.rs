@@ -45,16 +45,36 @@ impl Root {
         self.profile_effects.borrow_mut().trim_idle(now);
         super::lottie_icon::trim_idle(now);
         let protected = super::image_cache::protected_ids();
-        for key in self.images.evict(super::image_retry::now_ms(), &protected) {
+        let evicted = self.images.evict(super::image_retry::now_ms(), &protected);
+        let freed_any = !evicted.is_empty();
+        for key in evicted {
             self.requested.remove(&key);
         }
-        self.truncate_closed_channels();
+        let truncated_any = self.truncate_closed_channels();
+        // Cap unbounded fetched JSON metadata (profiles, apps, shop, quests) while retaining own profile.
+        if self.fetched.len() > 128 {
+            let own_key = self
+                .stores
+                .current_user
+                .as_ref()
+                .map(|me| format!("profile:{}", me.id));
+            self.fetched
+                .retain(|k, _| own_key.as_deref() == Some(k.as_str()));
+            self.fetched.shrink_to_fit();
+        }
+        if freed_any || truncated_any {
+            crate::memory_trim::trim_working_set();
+        }
+        if !self.notification_focused {
+            crate::memory_trim::trim_idle_periodic();
+        }
     }
 
     /// A channel that is not open and holds more than [`MESSAGE_LIMIT`] messages keeps its newest
     /// [`KEEP_MESSAGES`]. Its older messages are fetched again when it is opened and scrolled back.
-    fn truncate_closed_channels(&mut self) {
+    fn truncate_closed_channels(&mut self) -> bool {
         let open = self.channel;
+        let mut truncated = false;
         // `truncateTop(60)`: the older messages go to the window's cache and `hasMoreBefore` is true again.
         for (channel, messages) in &mut self.stores.messages {
             if Some(*channel) != open && messages.len() > MESSAGE_LIMIT {
@@ -63,8 +83,11 @@ impl Root {
                     .entry(*channel)
                     .or_default()
                     .truncate_top(messages, KEEP_MESSAGES);
+                messages.shrink_to_fit();
+                truncated = true;
             }
         }
+        truncated
     }
 }
 

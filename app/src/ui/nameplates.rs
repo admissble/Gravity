@@ -23,9 +23,9 @@ pub(super) const ANIMATION_PREFIX: &str = "nameplate-animation:";
 
 /// The decoded clips kept at once. A clip is every frame at the file's size (5 to 18 MB): past this the plates that
 /// would play next keep their still picture until one leaves the screen.
-const CLIP_BUDGET: usize = 64 * 1024 * 1024;
+const CLIP_BUDGET: usize = 16 * 1024 * 1024;
 /// Maximum total bytes of composed animated `RenderImage` frames kept resident across playing plates.
-const COMPOSED_BUDGET: usize = 12 * 1024 * 1024;
+const COMPOSED_BUDGET: usize = 4 * 1024 * 1024;
 
 /// Where the nameplate is placed (module 88686 / 351952).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -1095,8 +1095,8 @@ mod tests {
 
     #[test]
     fn clips_past_the_budget_stay_still_until_the_playing_set_changes() {
-        // 64 frames of 512 x 512: 64 MB, the whole budget, for each clip.
-        let big = clip(64, 512);
+        // 16 frames of 512 x 512: 16 MB, the whole budget, for each clip.
+        let big = clip(16, 512);
         assert_eq!(clip_bytes(&big), CLIP_BUDGET);
         let mut cache = Cache::default();
         cache.animations.insert(10, Some(big.clone()));
