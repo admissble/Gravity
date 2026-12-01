@@ -440,7 +440,7 @@ impl Root {
     /// `LOAD_MESSAGES_SUCCESS` for a page the window asked for.
     pub(super) fn window_loaded(
         &mut self,
-        spec: FetchSpec,
+        mut spec: FetchSpec,
         page: serde_json::Value,
         cx: &mut Context<Self>,
     ) {
@@ -455,6 +455,29 @@ impl Root {
             .plugins_loaded_page(channel, newest, first, &page)
             .unwrap_or(page);
         let anchor = self.scroll_anchor();
+        // The reader may have moved across the window while this page was in flight.
+        if spec.truncate
+            && self.channel == Some(channel)
+            && let Some(messages) = self.stores.messages.get(&channel)
+        {
+            let direction = if spec.before.is_some() {
+                EdgeLoad::Before
+            } else {
+                EdgeLoad::After
+            };
+            let visible = anchor
+                .and_then(|(id, _)| messages.iter().position(|m| m.id == id))
+                .or_else(|| messages.len().checked_sub(1));
+            spec.truncate = matches!(
+                edge_load_plan(
+                    direction,
+                    messages.len(),
+                    page.as_array().map_or(0, Vec::len),
+                    visible
+                ),
+                EdgeLoadPlan::Load { truncate: true }
+            );
+        }
         self.stores.messages_loaded(&spec, &page);
         self.reinsert_local_sends(channel);
         self.after_window_change(channel, Some(anchor));
@@ -523,15 +546,13 @@ impl Root {
                 return None;
             }
         }
-        let channel = self.channel?;
-        let messages = self.stores.messages.get(&channel)?;
         if let Some((at, row)) =
             self.rows
                 .iter()
                 .enumerate()
                 .skip(top.item_ix)
                 .find_map(|(at, row)| match row {
-                    Row::Message { index, .. } => Some((at, messages.get(*index)?.id)),
+                    Row::Message { id, .. } => Some((at, *id)),
                     _ => None,
                 })
         {
@@ -548,7 +569,7 @@ impl Root {
             .iter()
             .rev()
             .find_map(|row| match row {
-                Row::Message { index, .. } => Some((messages.get(*index)?.id, 0.)),
+                Row::Message { id, .. } => Some((*id, 0.)),
                 _ => None,
             })
     }
@@ -585,11 +606,9 @@ impl Root {
 
     /// The row that draws `message` in the open channel.
     fn row_of(&self, message: Id) -> Option<usize> {
-        let messages = self.stores.messages.get(&self.channel?)?;
-        let index = messages.iter().position(|known| known.id == message)?;
         self.rows
             .iter()
-            .position(|row| matches!(row, Row::Message { index: at, .. } if *at == index))
+            .position(|row| matches!(row, Row::Message { id, .. } if *id == message))
     }
 
     /// The row of the earliest loaded message in the open channel (fallback when jumping to a channel ID).

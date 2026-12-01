@@ -286,7 +286,9 @@ impl super::Root {
             .iter()
             .enumerate()
             .filter_map(|(row, kind)| match kind {
-                super::Row::Message { index, head: true } => {
+                super::Row::Message {
+                    index, head: true, ..
+                } => {
                     let author = &list.get(*index)?.author;
                     author
                         .avatar

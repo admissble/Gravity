@@ -713,6 +713,7 @@ enum Row {
     Spacer,
     PluginScheduled(crate::plugins::scheduled_messages::ScheduledMessage),
     Message {
+        id: Id,
         index: usize,
         head: bool,
     },
@@ -5333,7 +5334,7 @@ impl Root {
                     }
                 };
                 if open {
-                    self.rows.push(Row::Message { index, head: true });
+                    self.rows.push(Row::Message { id: message.id, index, head: true });
                 }
                 continue;
             }
@@ -5346,7 +5347,7 @@ impl Root {
                 divided = true;
                 head = true;
             }
-            self.rows.push(Row::Message { index, head });
+            self.rows.push(Row::Message { id: message.id, index, head });
             if in_post && Some(message.id) == self.channel {
                 self.rows.push(Row::PostActions);
             }
@@ -11218,7 +11219,7 @@ impl Root {
                         ),
                 )
                 .into_any_element(),
-            Row::Message { index, head } => {
+            Row::Message { index, head, .. } => {
                 let channel = self.channel.unwrap_or_default();
                 let Some(message) = self
                     .stores

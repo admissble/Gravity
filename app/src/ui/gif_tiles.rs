@@ -41,11 +41,11 @@ const TOTAL_DECODED: usize = 64 * 1024 * 1024;
 /// Maximum frames in a looping tile eligible for in-memory playback caching after round 1.
 const MAX_CACHED_LOOP_FRAMES: usize = 240;
 /// Maximum decoded RGBA bytes kept for one cached looping tile (small avatars, icons, and decorations).
-const MAX_CACHED_LOOP_BYTES: usize = 8 * 1024 * 1024;
+const MAX_CACHED_LOOP_BYTES: usize = 1 * 1024 * 1024;
 /// Maximum wake coalescing window between independent animation subsystems (nameplates and GIF tiles).
 const COALESCE_WINDOW: Duration = Duration::from_millis(34);
 /// Frames a playing tile's decoder may have ready ahead of the one shown.
-const AHEAD: usize = 3;
+const AHEAD: usize = 2;
 /// Poster decodes running at once.
 const DECODING: usize = 8;
 /// Wakes for the next frame fall on this grid (60 a second), so tiles with their own frame times share redraws.
