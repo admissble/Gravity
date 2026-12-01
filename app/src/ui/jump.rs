@@ -156,10 +156,9 @@ pub(super) fn should_preserve_scroll_anchor(
     if window_detached {
         return true;
     }
-    // Only preserve an anchor when the list has been measured and is genuinely scrolled away from the bottom.
-    // When `is_scrolled_to_end` is `None` (e.g. immediately after `list.reset()`), `logical_top_ix` is unmeasured
-    // and would falsely anchor on row 0, force-jumping chat up to the top of the window.
-    is_scrolled_to_end == Some(false) && logical_top_ix < item_count
+    // A bottom-aligned GPUI list uses item_count as its logical position after a reset.
+    // A real item index can already be anchored while offscreen rows still have unknown heights.
+    is_scrolled_to_end != Some(true) && logical_top_ix < item_count
 }
 
 /// Picks the message to land on when `target` is absent from `ids` (oldest first): the next newer
@@ -539,7 +538,7 @@ impl Root {
         }
         // If we are attached to the present and within a small margin of the bottom (e.g. an image/embed just grew),
         // stay pinned to the bottom instead of detaching and jumping upward on rebuild.
-        if !self.window_detached() {
+        if !self.window_detached() && self.list.is_scrolled_to_end().is_some() {
             let max = f32::from(self.list.max_offset_for_scrollbar().y);
             let into = -f32::from(self.list.scroll_px_offset_for_scrollbar().y);
             if max <= 0. || (max - into) <= 64. {
@@ -634,7 +633,7 @@ impl Root {
                 state.jump_flash = false;
             }
         }
-        let at_bottom = !self.window_detached() && scrolled_to_end;
+        let at_bottom = self.shows_present();
         if let Some(state) = self.stores.windows.get_mut(&channel) {
             state.at_bottom = at_bottom;
         }
@@ -1386,20 +1385,25 @@ mod tests {
     fn edge_load_plan_skips_truncation_that_would_evict_the_anchor() {
         // Under the truncation limit, loads proceed normally.
         assert_eq!(
-            edge_load_plan(EdgeLoad::After, 90, 30, Some(15)),
+            edge_load_plan(
+                EdgeLoad::After,
+                message_window::TRUNCATE_LIMIT - 30,
+                30,
+                Some(15)
+            ),
             EdgeLoadPlan::Load { truncate: true }
         );
-        // Above TRUNCATE_LIMIT (120), `truncate_top(60)` keeps indices >= 80; an anchor at 35 would be dropped.
+        // Trimming the oldest rows would remove an anchor near the start.
         assert_eq!(
             edge_load_plan(EdgeLoad::After, 110, 30, Some(35)),
             EdgeLoadPlan::Skip
         );
-        // An anchor near the bottom (>= 80) survives `truncate_top(60)`.
+        // An anchor in the last few pre-existing rows survives.
         assert_eq!(
-            edge_load_plan(EdgeLoad::After, 110, 30, Some(85)),
+            edge_load_plan(EdgeLoad::After, 110, 30, Some(109)),
             EdgeLoadPlan::Load { truncate: true }
         );
-        // Above TRUNCATE_LIMIT on a `before` load, `truncate_bottom(60)` keeps old indices < 30.
+        // Prepending 30 rows before trimming the tail retains only the earliest old rows.
         assert_eq!(
             edge_load_plan(EdgeLoad::Before, 110, 30, Some(40)),
             EdgeLoadPlan::Skip
@@ -1415,9 +1419,9 @@ mod tests {
         // Detached from the present (`has_more_after`): even at the bottom of the loaded window, never unpin.
         assert!(should_preserve_scroll_anchor(true, Some(true), 80, 80));
         assert!(should_preserve_scroll_anchor(true, None, 80, 80));
-        // Attached to the present: measured scrolled-up preserves anchor; unmeasured (`None`) or at-end follows bottom.
+        // A restored item anchor survives a second update before GPUI measures the list.
         assert!(should_preserve_scroll_anchor(false, Some(false), 12, 80));
-        assert!(!should_preserve_scroll_anchor(false, None, 12, 80));
+        assert!(should_preserve_scroll_anchor(false, None, 12, 80));
         assert!(!should_preserve_scroll_anchor(false, Some(true), 12, 80));
         assert!(!should_preserve_scroll_anchor(false, None, 80, 80));
     }
