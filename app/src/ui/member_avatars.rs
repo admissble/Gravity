@@ -450,6 +450,44 @@ impl Root {
         self.equipped_decoration_in(user, self.guild)
     }
 
+    /// Overlay element for a user's avatar decoration (`1.2x` the avatar size, centered over the avatar) for surfaces
+    /// that draw their own avatar image directly (chat messages and own profile popout).
+    pub(super) fn avatar_decoration_overlay(
+        &self,
+        user: &User,
+        base_size: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let decor = super::plugin_hooks::decor_decoration(user.id);
+        let decoration = match decor {
+            Some((key, url)) => {
+                let cached = self.images.get(&key).cloned();
+                if cached.is_none() {
+                    self.want_image(key, url, cx);
+                }
+                cached
+            }
+            None => self.equipped_decoration(user).and_then(|decoration| {
+                let key = format!("avatar-decoration:{}", decoration.sku_id);
+                let cached = self.images.get(&key).cloned();
+                if cached.is_none() {
+                    self.want_image(key, decoration.static_url(), cx);
+                }
+                cached
+            }),
+        }?;
+        let art = base_size * 1.2;
+        let offset = (base_size - art) / 2.;
+        Some(
+            gpui::img(decoration)
+                .absolute()
+                .left(px(offset))
+                .top(px(offset))
+                .size(px(art))
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn equipped_decoration_in<'a>(
         &'a self,
         user: &'a User,

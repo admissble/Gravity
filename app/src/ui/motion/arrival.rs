@@ -45,6 +45,8 @@ struct Arrival {
 struct Arrivals {
     channel: Option<Id>,
     by_message: HashMap<Id, Arrival>,
+    /// Message IDs whose arrival animation already completed recently, so server confirmation / echoes never replay it.
+    finished: HashMap<Id, f64>,
     /// The natural height of each arriving row, measured on the previous frame.
     heights: HashMap<u64, f32>,
     /// Timestamps of recent incoming arrival events on the motion clock, for the busy-channel limiter.
@@ -63,6 +65,9 @@ fn prune_stale(arrivals: &mut Arrivals, now: f64) {
     arrivals
         .by_message
         .retain(|_, arrival| now - arrival.recorded < FORGET_MS);
+    arrivals
+        .finished
+        .retain(|_, recorded| now - *recorded < FORGET_MS);
     let live: Vec<u64> = arrivals.by_message.values().map(|a| a.key).collect();
     arrivals.heights.retain(|key, _| live.contains(key));
 }
@@ -109,7 +114,7 @@ pub fn begin_incoming(channel: Id, ids: &[Id], at_present: bool, channel_ready: 
         }
         let fresh_count = ids
             .iter()
-            .filter(|id| !arrivals.by_message.contains_key(id))
+            .filter(|id| !arrivals.by_message.contains_key(id) && !arrivals.finished.contains_key(id))
             .count();
         if fresh_count == 0 {
             return false;
@@ -122,7 +127,8 @@ pub fn begin_incoming(channel: Id, ids: &[Id], at_present: bool, channel_ready: 
         prune_stale(arrivals, now);
         let mut started = false;
         for &message in ids {
-            if arrivals.by_message.contains_key(&message) {
+            if arrivals.by_message.contains_key(&message) || arrivals.finished.contains_key(&message)
+            {
                 continue;
             }
             arrivals.by_message.insert(
@@ -138,11 +144,16 @@ pub fn begin_incoming(channel: Id, ids: &[Id], at_present: bool, channel_ready: 
     })
 }
 
-/// The server's message `to` took the place of the local row `from`: the run goes on under the new id.
+/// The server's message `to` took the place of the local row `from`: the run goes on under the new id (or stays
+/// marked finished if the local animation already completed before the server echo arrived).
 pub fn replaced(from: Id, to: Id) {
+    let now = super::now();
     with(|arrivals| {
         if let Some(arrival) = arrivals.by_message.remove(&from) {
             arrivals.by_message.insert(to, arrival);
+        } else {
+            let ts = arrivals.finished.remove(&from).unwrap_or(now);
+            arrivals.finished.insert(to, ts);
         }
     });
 }
@@ -158,9 +169,11 @@ pub fn progress(message: Id) -> Option<f32> {
     let arrival = with(|arrivals| arrivals.by_message.get(&message).copied())?;
     let t = value_from(arrival.key, 0., 1., ARRIVAL);
     if t >= 1. {
+        let now = super::now();
         with(|arrivals| {
             arrivals.by_message.remove(&message);
             arrivals.heights.remove(&arrival.key);
+            arrivals.finished.insert(message, now);
         });
         return None;
     }

@@ -83,7 +83,13 @@ impl PresenceStore {
             return Some(own);
         }
         if let Some(guild) = guild {
-            return self.entries.get(&(Some(guild), user));
+            return [
+                self.entries.get(&(Some(guild), user)),
+                self.entries.get(&(None, user)),
+            ]
+            .into_iter()
+            .flatten()
+            .max_by_key(|presence| (presence.revision, presence.activities.len()));
         }
         self.by_user
             .get(&user)?

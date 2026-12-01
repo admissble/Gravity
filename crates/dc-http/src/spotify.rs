@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 const API: &str = "https://api.spotify.com/v1";
 const DEALER: &str = "wss://dealer.spotify.com/";
 const TOKEN_BYTES: usize = 16 * 1024;
-const PLAYER_BYTES: usize = 64 * 1024;
+const PLAYER_BYTES: usize = 512 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 

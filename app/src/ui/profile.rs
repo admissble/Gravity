@@ -385,6 +385,7 @@ impl Root {
                                 .children(
                                     avatar.map(|picture| img(picture).size(px(80.)).rounded_full()),
                                 )
+                                .children(self.avatar_decoration_overlay(&user, 80., cx))
                                 .child(popout_avatar_hover_overlay("self-popout-avatar"))
                                 .child(status_dot_large(
                                     &self.stores.status,

@@ -118,8 +118,16 @@ fn dispatch(evt: &str, data: Value) -> Value {
 const EVENTS: &[(&str, bool)] = &[
     ("ACTIVITY_LAYOUT_MODE_UPDATE", false),
     ("ACTIVITY_PIP_MODE_UPDATE", false),
+    ("ORIENTATION_UPDATE", false),
     ("ACTIVITY_INSTANCE_PARTICIPANTS_UPDATE", true),
     ("THERMAL_STATE_UPDATE", true),
+    ("CURRENT_USER_UPDATE", true),
+    ("CURRENT_GUILD_MEMBER_UPDATE", true),
+    ("ENTITLEMENT_CREATE", true),
+    ("VOICE_STATE_UPDATE", true),
+    ("SPEAKING_START", true),
+    ("SPEAKING_STOP", true),
+    ("RELATIONSHIP_UPDATE", true),
 ];
 
 impl Bridge {
@@ -530,6 +538,43 @@ impl Bridge {
                     self.subscriptions.remove(evt);
                 }
                 out
+            }
+            "GET_ENTITLEMENTS" | "GET_ENTITLEMENTS_EMBEDDED" => {
+                vec![Action::Post(reply(cmd, nonce, json!({"entitlements": []})))]
+            }
+            "GET_SKUS" | "GET_SKUS_EMBEDDED" => {
+                vec![Action::Post(reply(cmd, nonce, json!({"skus": []})))]
+            }
+            "GET_RELATIONSHIPS" => {
+                vec![Action::Post(reply(cmd, nonce, json!({"relationships": []})))]
+            }
+            "GET_CHANNEL_PERMISSIONS" => {
+                vec![Action::Post(reply(cmd, nonce, json!({"permissions": "0"})))]
+            }
+            "GET_CHANNEL" => vec![Action::Post(reply(
+                cmd,
+                nonce,
+                json!({
+                    "id": ctx.channel_id,
+                    "guild_id": ctx.guild_id,
+                    "type": if ctx.guild_id.is_some() { 0 } else { 1 },
+                    "name": "",
+                    "voice_states": [],
+                    "messages": [],
+                }),
+            ))],
+            "GET_GUILD" => vec![Action::Post(reply(
+                cmd,
+                nonce,
+                json!({
+                    "id": ctx.guild_id.as_deref().unwrap_or(""),
+                    "name": "",
+                    "icon_url": null,
+                    "members": [],
+                }),
+            ))],
+            "OPEN_INVITE_DIALOG" => {
+                vec![Action::Post(reply(cmd, nonce, Value::Null))]
             }
             other => vec![
                 Action::Post(error(

@@ -117,7 +117,7 @@ pub fn emoji_prefix(text: &str) -> Option<usize> {
             best = Some(end);
         }
     }
-    best.filter(|_| !first.is_ascii())
+    best.filter(|&len| !first.is_ascii() || len > 1)
 }
 
 #[cfg(test)]

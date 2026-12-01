@@ -1000,44 +1000,72 @@ fn worker_main(key: String, url: String, sync: Arc<SyncState>) {
         "VOD video decoder started"
     );
     let video_secs = (total_100ns as f64) / 10_000_000.0;
-    let audio = dc_clips::mp4::read_clip(&mut std::io::Cursor::new(bytes.as_slice()))
-        .ok()
-        .filter(|clip| !clip.audio.is_empty())
-        .map(|clip| clip.decode_mixed_mono(None))
-        .filter(|samples| !samples.is_empty())
-        .map(|samples| Arc::new(Clip::from_samples(samples)))
-        .or_else(|| Clip::from_file(bytes.as_ref().clone()).ok().map(Arc::new));
-    let duration_secs = audio
-        .as_ref()
-        .map_or(video_secs, |clip| video_secs.max(clip.seconds()));
-
     if let Ok(mut shared) = sync.shared.lock() {
         shared.dimensions = dimensions;
-        shared.duration_secs = Some(duration_secs);
-        shared.audio = audio;
+        shared.duration_secs = Some(video_secs);
         shared.loaded_at = Some(Instant::now());
         shared.status = LoadStatus::Ready;
     }
+    // Decode audio concurrently so frame 0 renders immediately instead of blocking on full-track audio decode.
+    {
+        let audio_bytes = Arc::clone(&bytes);
+        let audio_sync = Arc::clone(&sync);
+        let _ = std::thread::Builder::new()
+            .name("vod-audio".into())
+            .spawn(move || {
+                let audio =
+                    dc_clips::mp4::read_clip(&mut std::io::Cursor::new(audio_bytes.as_slice()))
+                        .ok()
+                        .filter(|clip| !clip.audio.is_empty())
+                        .map(|clip| clip.decode_mixed_mono(None))
+                        .filter(|samples| !samples.is_empty())
+                        .map(|samples| Arc::new(Clip::from_samples(samples)))
+                        .or_else(|| {
+                            Clip::from_file(audio_bytes.as_ref().clone())
+                                .ok()
+                                .map(Arc::new)
+                        });
+                if let Some(clip) = audio
+                    && let Ok(mut shared) = audio_sync.shared.lock()
+                    && !shared.shutdown
+                {
+                    let secs = shared.duration_secs.unwrap_or(video_secs).max(clip.seconds());
+                    shared.duration_secs = Some(secs);
+                    shared.audio = Some(clip);
+                }
+            });
+    }
 
-    let sample_durations: Vec<f64> = {
-        let mut pts_sorted: Vec<(usize, i64, i64)> = samples
+    let pts_durations: Vec<(i64, f64)> = {
+        let mut pts_sorted: Vec<(i64, f64)> = samples
             .iter()
-            .map(|s| (s.index, s.pts_100ns, s.duration_100ns))
+            .map(|s| (s.pts_100ns, (s.duration_100ns as f64 / 10_000_000.0).max(0.001)))
             .collect();
-        pts_sorted.sort_by_key(|entry| (entry.1, entry.0));
-        let mut by_idx = vec![DEFAULT_FRAME_SECS; samples.len()];
-        for (index, pts, dur) in pts_sorted {
-            by_idx[index] = (dur as f64 / 10_000_000.0).max(0.001);
-            let _ = pts;
-        }
-        by_idx
+        pts_sorted.sort_by_key(|&(pts, _)| pts);
+        pts_sorted
     };
     let lookup_duration = |pts_100ns: i64| -> f64 {
-        samples
-            .iter()
-            .min_by_key(|s| (s.pts_100ns - pts_100ns).abs())
-            .and_then(|s| sample_durations.get(s.index).copied())
-            .unwrap_or(DEFAULT_FRAME_SECS)
+        if pts_durations.is_empty() {
+            return DEFAULT_FRAME_SECS;
+        }
+        match pts_durations.binary_search_by_key(&pts_100ns, |&(pts, _)| pts) {
+            Ok(idx) => pts_durations[idx].1,
+            Err(idx) => {
+                if idx == 0 {
+                    pts_durations[0].1
+                } else if idx >= pts_durations.len() {
+                    pts_durations[pts_durations.len() - 1].1
+                } else {
+                    let prev = pts_durations[idx - 1];
+                    let next = pts_durations[idx];
+                    if (pts_100ns - prev.0).abs() <= (next.0 - pts_100ns).abs() {
+                        prev.1
+                    } else {
+                        next.1
+                    }
+                }
+            }
+        }
     };
 
     let mut decode_idx = 0usize;
@@ -1121,7 +1149,7 @@ fn worker_main(key: String, url: String, sync: Arc<SyncState>) {
                     if pts_100ns < target_100ns && lookahead.is_empty() {
                         pre_target = Some((pts_100ns, picture));
                     } else {
-                        let Some(image) = picture_to_render_image(&picture) else {
+                        let Some(image) = picture_to_render_image(picture) else {
                             continue;
                         };
                         lookahead.push(DecodedFrame {
@@ -1146,7 +1174,7 @@ fn worker_main(key: String, url: String, sync: Arc<SyncState>) {
                     Some(DecodedFrame {
                         pts_secs: (pts_100ns as f64) / 10_000_000.0,
                         duration_secs: lookup_duration(pts_100ns),
-                        image: picture_to_render_image(&picture)?,
+                        image: picture_to_render_image(picture)?,
                     })
                 })
             };
@@ -1238,7 +1266,7 @@ fn worker_main(key: String, url: String, sync: Arc<SyncState>) {
                 continue;
             }
             skipped_in_a_row = 0;
-            if let Some(image) = picture_to_render_image(&picture) {
+            if let Some(image) = picture_to_render_image(picture) {
                 converted.push(DecodedFrame {
                     pts_secs,
                     duration_secs,
@@ -1277,15 +1305,15 @@ fn worker_main(key: String, url: String, sync: Arc<SyncState>) {
     }
 }
 
-fn picture_to_render_image(picture: &Picture) -> Option<Arc<RenderImage>> {
+fn picture_to_render_image(picture: Picture) -> Option<Arc<RenderImage>> {
     let (w, h, bgra) = if picture.width > 1920 || picture.height > 1080 {
-        let (w, h, mut rgba) = dc_clips::preview::scaled_rgba_area(picture, 1920, 1080)?;
+        let (w, h, mut rgba) = dc_clips::preview::scaled_rgba_area(&picture, 1920, 1080)?;
         for px in rgba.as_chunks_mut::<4>().0 {
             px.swap(0, 2);
         }
         (w, h, rgba)
     } else {
-        (picture.width, picture.height, picture.to_bgra()?)
+        (picture.width, picture.height, picture.into_bgra()?)
     };
     let buffer = image::RgbaImage::from_raw(w, h, bgra)?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))

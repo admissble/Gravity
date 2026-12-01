@@ -309,6 +309,71 @@ impl Picture {
         self.to_bgra_in(Colour::default())
     }
 
+    /// Consuming [`Picture::to_bgra`] that hands the owned YUV buffer directly to the band pool without a staging copy.
+    pub fn into_bgra(self) -> Option<Vec<u8>> {
+        self.into_bgra_in(Colour::default())
+    }
+
+    /// Consuming [`Picture::to_bgra_in`] that avoids copying `self.data` into the band pool staging buffer.
+    pub fn into_bgra_in(mut self, colour: Colour) -> Option<Vec<u8>> {
+        if !self.is_valid() {
+            return None;
+        }
+        let (width, height) = (self.width as usize, self.height as usize);
+        if self.layout == Layout::Rgba || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+            return self.to_bgra_in(colour);
+        }
+        let mut out = vec![0; Layout::Rgba.len(self.width, self.height)?];
+        let luma_len = width * height;
+        let interleaved = self.layout == Layout::Nv12;
+        let fixed = colour.fixed();
+        let bands = crate::band_pool::band_count(height);
+        let band_rows = height.div_ceil(bands);
+        let mut worker_tasks = Vec::with_capacity(bands.saturating_sub(1));
+        let mut worker_targets = Vec::with_capacity(bands.saturating_sub(1));
+        let mut caller: Option<(usize, &mut [u8])> = None;
+
+        let mut rest = out.as_mut_slice();
+        let mut first = 0;
+        while first < height {
+            let count = band_rows.min(height - first);
+            let (band, tail) = std::mem::take(&mut rest).split_at_mut(count * width * 4);
+            rest = tail;
+            if first + count >= height {
+                caller = Some((first, band));
+            } else {
+                worker_targets.push(band);
+                worker_tasks.push(crate::band_pool::Task::Bgra(BgraBand {
+                    width,
+                    height,
+                    interleaved,
+                    first,
+                    rows: count,
+                    fixed,
+                }));
+            }
+            first += count;
+        }
+        let (caller_first, caller_band) = caller?;
+        crate::band_pool::dispatch(
+            crate::band_pool::Input::Vec(&mut self.data),
+            worker_tasks,
+            |source, scratch| {
+                Planes {
+                    luma: &source[..luma_len],
+                    chroma: &source[luma_len..],
+                    width,
+                    height,
+                    interleaved,
+                    fixed,
+                }
+                .rows_into(caller_first, caller_band, &mut scratch.chroma_line);
+            },
+            |index, bytes| worker_targets[index].copy_from_slice(bytes),
+        );
+        Some(out)
+    }
+
     /// [`Picture::to_bgra`] for samples in `colour` (what the stream's SPS declares).
     pub fn to_bgra_in(&self, colour: Colour) -> Option<Vec<u8>> {
         let mut out = vec![0; Layout::Rgba.len(self.width, self.height)?];

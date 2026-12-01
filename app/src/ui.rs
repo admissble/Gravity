@@ -2410,6 +2410,7 @@ impl Root {
                     };
                 // Capture before dispatch changes the message indices that the current rows refer to.
                 let message_anchor = rebuild_messages.then(|| self.scroll_anchor()).flatten();
+                let mut echoed = false;
                 if name == "MESSAGE_CREATE" {
                     if affects_open_channel && let Some(channel) = self.channel {
                         let at_bottom = self.shows_present();
@@ -2417,9 +2418,9 @@ impl Root {
                             window.at_bottom = at_bottom;
                         }
                     }
-                    self.send_echo(&data);
+                    echoed = self.send_echo(&data);
                 }
-                let incoming_arrival = (name == "MESSAGE_CREATE")
+                let incoming_arrival = (name == "MESSAGE_CREATE" && !echoed)
                     .then(|| self.incoming_arrival_before(&data))
                     .flatten();
                 if name == "GUILD_MEMBER_LIST_UPDATE" {
@@ -2745,6 +2746,29 @@ impl Root {
                 ) {
                     self.sync_ready_dm_cache(false);
                 }
+                if matches!(name.as_str(), "CHANNEL_DELETE" | "THREAD_DELETE")
+                    && let Some(deleted_id) = data["id"].as_str().and_then(|id| id.parse::<Id>().ok())
+                {
+                    if name == "CHANNEL_DELETE" && data["guild_id"].is_string() {
+                        // Invalidate cached READY snapshot so deleted guild channels don't reappear on next launch.
+                        start_cache::forget();
+                    }
+                    if self
+                        .thread_side
+                        .as_ref()
+                        .is_some_and(|side| side.thread == deleted_id)
+                        || self.channel == Some(deleted_id)
+                    {
+                        self.thread_side = None;
+                    }
+                    if self.channel == Some(deleted_id) {
+                        if let Some(guild_id) = self.guild {
+                            self.select(guild_id, None);
+                        } else {
+                            self.select_home(None);
+                        }
+                    }
+                }
                 if name == "MESSAGE_CREATE"
                     && let Some(cid) = data["channel_id"]
                         .as_str()
@@ -2815,20 +2839,37 @@ impl Root {
                     }
                     return;
                 }
-                if name == "PRESENCE_UPDATE"
-                    && data["user"].get("avatar").is_none()
-                    && regions::wake_kinds(
-                        cx,
-                        &[
-                            regions::Kind::Members,
-                            regions::Kind::Sidebar,
-                            regions::Kind::Header,
-                            regions::Kind::DmProfile,
-                            regions::Kind::Friends,
-                        ],
-                    )
-                {
-                    return;
+                if name == "PRESENCE_UPDATE" {
+                    if let Some(uid) = data["user"]["id"]
+                        .as_str()
+                        .and_then(|id| id.parse::<Id>().ok())
+                        && self
+                            .full_profile
+                            .as_ref()
+                            .is_some_and(|fp| fp.user == uid)
+                    {
+                        let key = format!("outbox:{uid}");
+                        let _ = self.requests.send(Request::Fetch {
+                            key,
+                            route: format!("/content-inventory/users/{uid}/outbox"),
+                        });
+                    }
+                    if self.profile.is_none()
+                        && self.full_profile.is_none()
+                        && data["user"].get("avatar").is_none()
+                        && regions::wake_kinds(
+                            cx,
+                            &[
+                                regions::Kind::Members,
+                                regions::Kind::Sidebar,
+                                regions::Kind::Header,
+                                regions::Kind::DmProfile,
+                                regions::Kind::Friends,
+                            ],
+                        )
+                    {
+                        return;
+                    }
                 }
             }
             Update::Messages {
@@ -5838,10 +5879,38 @@ impl Root {
         )
     }
 
+    /// Expands `:shortcode:` tokens outside code spans into standard Unicode emojis or usable custom `<:name:id>` markup.
+    pub(super) fn expand_emoji_shortcodes(&self, text: &str) -> String {
+        if !text.contains(':') {
+            return text.to_owned();
+        }
+        let mentions = crate::editor_atoms::raw_mentions(text, |kind| {
+            matches!(kind, crate::editor_atoms::RawKind::Emoji(_))
+                .then(|| self.resolve_raw(kind))
+                .flatten()
+        });
+        if mentions.is_empty() {
+            return text.to_owned();
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut cursor = 0usize;
+        for (range, replacement) in mentions {
+            if range.start < cursor || range.end > text.len() {
+                continue;
+            }
+            out.push_str(&text[cursor..range.start]);
+            out.push_str(&replacement);
+            cursor = range.end;
+        }
+        out.push_str(&text[cursor..]);
+        out
+    }
+
     /// A message typed in the composer: the send path's text rules (module 751258 `S`) first; one that acted sends
     /// nothing of its own. Commands and plugins send through [`Self::send`] directly, as the pinned client's
     /// `sendMessage` skips the rules.
     fn send_typed(&mut self, content: String, cx: &mut Context<Self>) {
+        let content = self.expand_emoji_shortcodes(&content);
         let content = match self.send_rules(&content, cx) {
             Some(instead) => {
                 if instead.is_empty()
@@ -5857,8 +5926,68 @@ impl Root {
         self.send(content);
     }
 
+    /// Whether the current user has permission to send messages in the currently open channel or thread.
+    pub(super) fn can_send_in_current_channel(&self) -> bool {
+        let (Some(guild), Some(channel_id), Some(me)) =
+            (self.current_guild(), self.channel, self.stores.me())
+        else {
+            return true;
+        };
+        if let Some(channel) = guild.channels.iter().find(|ch| ch.id == channel_id) {
+            return dc_state::permissions::can_in_channel(
+                guild,
+                channel,
+                me,
+                dc_state::permissions::SEND_MESSAGES,
+            );
+        }
+        if let Some(thread) = guild.threads.iter().find(|t| t.id == channel_id)
+            && let Some(parent) = guild.channels.iter().find(|ch| ch.id == thread.parent_id)
+        {
+            let can_send = dc_state::permissions::can_in_channel(
+                guild,
+                parent,
+                me,
+                dc_state::permissions::SEND_MESSAGES_IN_THREADS,
+            );
+            let unlocked = !thread.locked
+                || dc_state::permissions::can_in_channel(
+                    guild,
+                    parent,
+                    me,
+                    dc_state::permissions::MANAGE_THREADS,
+                );
+            return can_send && unlocked;
+        }
+        true
+    }
+
+    fn no_send_permission_composer(&self) -> AnyElement {
+        div()
+            .flex_none()
+            .mt(px(-16.))
+            .px(px(8.))
+            .pb(px(8.))
+            .child(
+                div()
+                    .w_full()
+                    .h(px(44.))
+                    .px(px(16.))
+                    .rounded(px(8.))
+                    .bg(color("--background-surface-higher"))
+                    .border_1()
+                    .border_color(color("--border-subtle"))
+                    .flex()
+                    .items_center()
+                    .text_size(px(14.))
+                    .text_color(color("--text-muted"))
+                    .child("You do not have permission to send messages in this channel."),
+            )
+            .into_any_element()
+    }
+
     fn send(&mut self, content: String) {
-        if self.screening_pending() {
+        if self.screening_pending() || !self.can_send_in_current_channel() {
             return;
         }
         if let Some(ch) = self.channel {
@@ -11884,8 +12013,16 @@ impl Root {
                                         self.message_author_trigger(
                                             format!("avatar-{id}"),
                                             message,
-                                            div().size(px(40.)).children(
-                                                self.live_avatar(&message.author, 40., playing, cx)
+                                            div()
+                                                .relative()
+                                                .size(px(40.))
+                                                .children(
+                                                    self.live_avatar(
+                                                        &message.author,
+                                                        40.,
+                                                        playing,
+                                                        cx,
+                                                    )
                                                     .or_else(|| {
                                                         avatar.map(|image| {
                                                             img(image)
@@ -11894,7 +12031,12 @@ impl Root {
                                                                 .into_any_element()
                                                         })
                                                     }),
-                                            ),
+                                                )
+                                                .children(self.avatar_decoration_overlay(
+                                                    &message.author,
+                                                    40.,
+                                                    cx,
+                                                )),
                                             cx,
                                         ),
                                     ),
@@ -15886,6 +16028,9 @@ impl Render for Root {
                                                             self.verification_gate() =>
                                                         {
                                                             self.verification_composer(gate, cx)
+                                                        }
+                                                        None if !self.can_send_in_current_channel() => {
+                                                            self.no_send_permission_composer()
                                                         }
                                                         None => self
                                                             .regions

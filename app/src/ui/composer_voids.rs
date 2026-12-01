@@ -123,7 +123,7 @@ impl Root {
     }
 
     /// Module 224868 `p`: what a raw mention names, as its token.
-    fn resolve_raw(&self, kind: &RawKind) -> Option<String> {
+    pub(super) fn resolve_raw(&self, kind: &RawKind) -> Option<String> {
         match kind {
             RawKind::At {
                 name,
@@ -157,16 +157,30 @@ impl Root {
                     _ => None,
                 }
             }
-            // A custom emoji the user can use here by its name (`getDisambiguatedEmojiContext`).
+            // Standard Unicode emoji (`dc_tokens::emoji_by_name`) or custom guild emoji (`getDisambiguatedEmojiContext`).
             RawKind::Emoji(name) => {
                 let premium = dc_state::premium::PremiumType::from_wire(self.premium_wire())
                     .has(dc_state::premium::Feature::EmojisEverywhere);
-                self.stores
-                    .guilds
-                    .iter()
-                    .filter(|guild| Some(guild.id) == self.guild || premium)
-                    .flat_map(|guild| guild.emojis.iter())
-                    .find(|emoji| emoji.available && emoji.name == *name)
+                let base_name = name
+                    .rsplit_once('~')
+                    .and_then(|(base, suffix)| suffix.parse::<usize>().ok().map(|n| (base, n)));
+                let custom = if let Some((base, wanted_idx)) = base_name {
+                    self.stores
+                        .guilds
+                        .iter()
+                        .filter(|guild| Some(guild.id) == self.guild || premium)
+                        .flat_map(|guild| guild.emojis.iter())
+                        .filter(|emoji| emoji.available && emoji.name == base)
+                        .nth(wanted_idx)
+                } else {
+                    self.stores
+                        .guilds
+                        .iter()
+                        .filter(|guild| Some(guild.id) == self.guild || premium)
+                        .flat_map(|guild| guild.emojis.iter())
+                        .find(|emoji| emoji.available && emoji.name == *name)
+                };
+                custom
                     .map(|emoji| {
                         dc_state::autocomplete::custom_emoji_markup(
                             &emoji.name,
@@ -174,6 +188,7 @@ impl Root {
                             emoji.animated,
                         )
                     })
+                    .or_else(|| dc_tokens::emoji_by_name(name).map(|e| e.surrogates.to_owned()))
             }
             // A channel of the server by its name, text channels first, then the other kinds, then its threads.
             RawKind::Channel(name) => {

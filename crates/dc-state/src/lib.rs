@@ -3164,7 +3164,12 @@ impl Stores {
                     self.private_channels.retain(|known| known.id != channel);
                     for guild in &mut self.guilds {
                         guild.channels.retain(|known| known.id != channel);
+                        guild
+                            .threads
+                            .retain(|thread| thread.id != channel && thread.parent_id != channel);
                     }
+                    self.messages.remove(&channel);
+                    self.windows.remove(&channel);
                 }
             }
             "CHANNEL_UPDATES" => {

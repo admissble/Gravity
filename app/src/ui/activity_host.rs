@@ -789,7 +789,12 @@ impl Root {
                         .split('&')
                         .filter_map(|pair| pair.split_once('='))
                         .filter(|(name, _)| *name != "discord_proxy_ticket")
-                        .map(|(name, value)| (name.to_owned(), json!(value)))
+                        .map(|(name, value)| {
+                            let decoded = percent_encoding::percent_decode_str(value)
+                                .decode_utf8_lossy()
+                                .into_owned();
+                            (name.to_owned(), json!(decoded))
+                        })
                         .collect();
                     let hello = Bridge::hello(&host.ctx, &Value::Object(query));
                     let origin = host.ctx.origin.clone();

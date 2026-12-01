@@ -41,7 +41,7 @@ use wry::{Rect, WebContext, WebView, WebViewBuilder};
 pub const RELAY_PAGE: &str = r#"<!doctype html>
 <meta charset="utf-8">
 <style>html,body,iframe{margin:0;border:0;width:100%;height:100%;background:transparent;overflow:hidden}iframe{color-scheme:dark}</style>
-<iframe id="frame" sandbox="allow-pointer-lock allow-scripts allow-same-origin allow-forms" allow="autoplay; encrypted-media" referrerpolicy="origin"></iframe>"#;
+<iframe id="frame" sandbox="allow-pointer-lock allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox" allow="autoplay; encrypted-media; clipboard-write; clipboard-read; microphone; camera; fullscreen; gamepad" referrerpolicy="origin"></iframe>"#;
 
 /// The relay's script, installed as the page's initialization script (it runs in the relay page only, before any
 /// page script, and again after each navigation of the top frame).
@@ -274,11 +274,18 @@ const PROBE_SCRIPT: &str = "JSON.stringify({bridge:typeof (window.chrome&&window
 /// and never sent to the network. The page's origin is the official login page's own, so the token hCaptcha issues is
 /// bound to the host Discord expects.
 pub const CAPTCHA_URL: &str = "https://discord.com/__gravity/captcha";
+/// The relay page's origin-bound URL under `https://discord.com` so `@discord/embedded-app-sdk` accepts
+/// `event.origin` and activity CSP `frame-ancestors https://discord.com` allows framing.
+pub const ACTIVITY_URL: &str = "https://discord.com/__gravity/activity";
 
-/// Answers [`CAPTCHA_URL`] with `html` in `view` and opens it. Only that exact address (a `GET`) is answered here;
+/// Answers `target_url` with `html` in `view` and opens it. Only that exact address (a `GET`) is answered here;
 /// every other request, discord.com's included, goes to the network as usual.
 #[cfg(windows)]
-fn serve_captcha(view: &WebView, html: String) -> windows::core::Result<()> {
+fn serve_discord_page(
+    view: &WebView,
+    target_url: &'static str,
+    html: String,
+) -> windows::core::Result<()> {
     use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
     use webview2_com::WebResourceRequestedEventHandler;
     use windows::Win32::System::Com::STREAM_SEEK_SET;
@@ -291,7 +298,7 @@ fn serve_captcha(view: &WebView, html: String) -> windows::core::Result<()> {
     // SAFETY: COM calls on the thread that made the view; every pointer outlives its call.
     unsafe {
         core.AddWebResourceRequestedFilter(
-            &HSTRING::from(format!("{CAPTCHA_URL}*")),
+            &HSTRING::from(format!("{target_url}*")),
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
         )?;
         let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
@@ -305,7 +312,7 @@ fn serve_captcha(view: &WebView, html: String) -> windows::core::Result<()> {
             let mut method = PWSTR::null();
             request.Method(&mut method)?;
             let method = webview2_com::take_pwstr(method);
-            if uri != CAPTCHA_URL || method != "GET" {
+            if uri != target_url || method != "GET" {
                 return Ok(());
             }
             let stream = CreateStreamOnHGlobal(Default::default(), true)?;
@@ -323,12 +330,12 @@ Cache-Control: no-store",
                 ),
             )?;
             args.SetResponse(&response)?;
-            tracing::debug!("webhost: captcha page served");
+            tracing::debug!("webhost: discord-origin page served ({target_url})");
             Ok(())
         }));
         let mut token = 0i64;
         core.add_WebResourceRequested(&handler, &mut token)?;
-        core.Navigate(&HSTRING::from(CAPTCHA_URL))?;
+        core.Navigate(&HSTRING::from(target_url))?;
     }
     Ok(())
 }
@@ -1060,8 +1067,9 @@ fn run(
         }))
         .with_transparent(background.is_none())
         .with_autoplay(true);
-    let captcha_html = match &page {
-        Page::Captcha { html, .. } => Some(html.clone()),
+    let discord_page: Option<(&'static str, String)> = match &page {
+        Page::Captcha { html, .. } => Some((CAPTCHA_URL, html.clone())),
+        Page::Html(html, _) if html == RELAY_PAGE => Some((ACTIVITY_URL, html.clone())),
         _ => None,
     };
     let builder = match page {
@@ -1070,7 +1078,11 @@ fn run(
                 Some(Rgb(r, g, b)) => builder.with_background_color((r, g, b, 255)),
                 None => builder,
             };
-            serve_page(builder, html)
+            if html == RELAY_PAGE {
+                builder
+            } else {
+                serve_page(builder, html)
+            }
         }
         Page::Captcha { user_agent, .. } => match user_agent {
             Some(user_agent) => builder.with_user_agent(user_agent),
@@ -1145,10 +1157,10 @@ fn run(
                 "webhost: web view up after {}ms",
                 building.elapsed().as_millis()
             );
-            if let Some(html) = captcha_html
-                && let Err(error) = serve_captcha(&view, html)
+            if let Some((target_url, html)) = discord_page
+                && let Err(error) = serve_discord_page(&view, target_url, html)
             {
-                tracing::warn!("webhost: the captcha page could not be served: {error}");
+                tracing::warn!("webhost: the page at {target_url} could not be served: {error}");
                 let _ = sender.send(HostEvent::Failed(error.to_string()));
                 return;
             }

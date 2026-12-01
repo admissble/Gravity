@@ -387,10 +387,9 @@ impl Root {
             launching = self.activities.launching.is_some(),
             "activity card chosen"
         );
-        if self.call.is_none() {
-            // The shelf opens from the call; without one there is no voice channel to start it in.
+        if self.call.is_none() && self.channel.is_none() {
             self.activities.dialog = Some(Dialog::Failed {
-                text: "Join a voice channel to start an Activity.".to_owned(),
+                text: "Open a channel or join a voice channel to start an Activity.".to_owned(),
             });
             cx.notify();
             return;
@@ -415,7 +414,7 @@ impl Root {
     /// The age gate, then the first-time notice, then the request.
     fn launch_after_leave(&mut self, app: &str, cx: &mut Context<Self>) {
         let Some((card, flags, verified)) = self.shelf_application(app) else {
-            tracing::info!("activity not in the shelf");
+            self.launch_go(app, cx);
             return;
         };
         // `nsfwAllowed == null` is what this client knows of every account.
@@ -451,10 +450,13 @@ impl Root {
 
     /// Join the running instance, or start one.
     fn launch_go(&mut self, app: &str, cx: &mut Context<Self>) {
-        let Some(call) = &self.call else {
+        let (guild, channel) = if let Some(call) = &self.call {
+            (call.guild, call.channel)
+        } else if let Some(channel) = self.channel {
+            (self.guild.unwrap_or(0), channel)
+        } else {
             return;
         };
-        let (guild, channel) = (call.guild, call.channel);
         let session = self.stores.session_id.clone().unwrap_or_default();
         self.activities.launching = Some(Launching {
             app: app.to_owned(),

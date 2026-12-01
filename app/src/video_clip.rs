@@ -38,8 +38,11 @@ fn picture_to_rgba(picture: &Picture) -> Option<RgbaImage> {
     if pixels == 0 || pixels > 4096 * 4096 {
         return None;
     }
-    let rgba = picture.to_rgba()?;
-    RgbaImage::from_raw(picture.width, picture.height, rgba)
+    let mut bgra = picture.to_bgra()?;
+    for px in bgra.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    RgbaImage::from_raw(picture.width, picture.height, bgra)
 }
 
 pub fn decode(bytes: &[u8], maximum: (u32, u32)) -> Result<Clip, String> {

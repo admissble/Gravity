@@ -598,10 +598,12 @@ impl Root {
         }
         let user_id = modal.user_id;
         self.clear_activity_history_modal = None;
-        if let Some(outbox) = self.fetched.get_mut(&format!("outbox:{user_id}"))
-            && let Some(entries) = outbox["body"]["entries"].as_array_mut()
-        {
-            entries.retain(|e| e["id"].as_str() != Some(entry_id));
+        if let Some(outbox) = self.fetched.get_mut(&format!("outbox:{user_id}")) {
+            if let Some(entries) = outbox["entries"].as_array_mut() {
+                entries.retain(|e| e["id"].as_str() != Some(entry_id));
+            } else if let Some(entries) = outbox["body"]["entries"].as_array_mut() {
+                entries.retain(|e| e["id"].as_str() != Some(entry_id));
+            }
         }
         cx.notify();
     }
@@ -1005,7 +1007,7 @@ impl Root {
         let Some(entry) = Entry::from_value(value) else {
             return false;
         };
-        if live(&entry, now_ms) {
+        if live(&entry, now_ms) && self.matching_activity(&entry).is_some() {
             return false;
         }
         match entry.kind {

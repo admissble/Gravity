@@ -82,7 +82,7 @@ impl Av1SoftwareDecoder {
             dav1d_default_settings(NonNull::new_unchecked(settings.as_mut_ptr()));
             let mut settings = settings.assume_init();
             settings.n_threads = threads;
-            settings.max_frame_delay = 1;
+            settings.max_frame_delay = 0;
             settings.apply_grain = 1;
             settings.frame_size_limit = super::MAX_PICTURE_PIXELS as u32;
             let mut ctx: Option<Dav1dContext> = None;

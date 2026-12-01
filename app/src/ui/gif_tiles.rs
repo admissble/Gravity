@@ -47,7 +47,9 @@ const COALESCE_WINDOW: Duration = Duration::from_millis(34);
 /// Frames a playing tile's decoder may have ready ahead of the one shown.
 const AHEAD: usize = 2;
 /// Poster decodes running at once.
-const DECODING: usize = 8;
+const DECODING: usize = 3;
+/// Maximum concurrent animated GIF/WebP/APNG frame decode steps across all streaming tiles to prevent CPU spikes.
+const MAX_CONCURRENT_FRAME_DECODES: usize = 3;
 /// Wakes for the next frame fall on this grid (60 a second), so tiles with their own frame times share redraws.
 const GRID: Duration = Duration::from_nanos(16_666_667);
 /// A tile that fell further behind than this (a window that did not draw for a while) starts its clock again
@@ -878,6 +880,104 @@ pub(super) struct StreamJob {
 
 type Frames = Box<dyn Iterator<Item = image::ImageResult<image::Frame>>>;
 
+struct ImageCursor {
+    image: Arc<gpui::Image>,
+    pos: usize,
+}
+
+impl std::io::Read for ImageCursor {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let bytes = self.image.bytes();
+        if self.pos >= bytes.len() {
+            return Ok(0);
+        }
+        let n = (bytes.len() - self.pos).min(buf.len());
+        buf[..n].copy_from_slice(&bytes[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+impl std::io::Seek for ImageCursor {
+    fn seek(&mut self, style: std::io::SeekFrom) -> std::io::Result<u64> {
+        let len = self.image.bytes().len() as i64;
+        let next = match style {
+            std::io::SeekFrom::Start(n) => n as i64,
+            std::io::SeekFrom::End(n) => len + n,
+            std::io::SeekFrom::Current(n) => self.pos as i64 + n,
+        };
+        if next < 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid seek to negative position",
+            ));
+        }
+        self.pos = next as usize;
+        Ok(self.pos as u64)
+    }
+}
+
+impl std::io::BufRead for ImageCursor {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        let bytes = self.image.bytes();
+        Ok(&bytes[self.pos.min(bytes.len())..])
+    }
+
+    fn consume(&mut self, amt: usize) {
+        self.pos = (self.pos + amt).min(self.image.bytes().len());
+    }
+}
+
+fn frames_of_image(image: Arc<gpui::Image>) -> Option<Frames> {
+    let bytes = image.bytes();
+    if bytes.starts_with(b"GIF8") {
+        let decoder = image::codecs::gif::GifDecoder::new(ImageCursor { image, pos: 0 }).ok()?;
+        Some(Box::new(decoder.into_frames()))
+    } else if bytes.starts_with(b"RIFF") {
+        let mut decoder =
+            image::codecs::webp::WebPDecoder::new(ImageCursor { image, pos: 0 }).ok()?;
+        if !decoder.has_animation() {
+            return None;
+        }
+        let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
+        Some(Box::new(decoder.into_frames()))
+    } else {
+        let decoder = image::codecs::png::PngDecoder::new(ImageCursor { image, pos: 0 }).ok()?;
+        if !decoder.is_apng().ok()? {
+            return None;
+        }
+        Some(Box::new(decoder.apng().ok()?.into_frames()))
+    }
+}
+
+fn decode_gate() -> &'static (std::sync::Mutex<usize>, std::sync::Condvar) {
+    static GATE: OnceLock<(std::sync::Mutex<usize>, std::sync::Condvar)> = OnceLock::new();
+    GATE.get_or_init(|| (std::sync::Mutex::new(0), std::sync::Condvar::new()))
+}
+
+struct DecodePermit;
+
+impl DecodePermit {
+    fn acquire() -> Self {
+        let (lock, cv) = decode_gate();
+        let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while *active >= MAX_CONCURRENT_FRAME_DECODES {
+            active = cv.wait(active).unwrap_or_else(|e| e.into_inner());
+        }
+        *active += 1;
+        Self
+    }
+}
+
+impl Drop for DecodePermit {
+    fn drop(&mut self) {
+        let (lock, cv) = decode_gate();
+        let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *active = active.saturating_sub(1);
+        cv.notify_one();
+    }
+}
+
 fn frames_of(bytes: &[u8]) -> Option<Frames> {
     if bytes.starts_with(b"GIF8") {
         let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes.to_vec())).ok()?;
@@ -938,21 +1038,30 @@ fn poster(
 /// The decoder thread: frames in order, as many rounds as the file plays, blocking while `AHEAD` wait unshown. It
 /// ends when the tile drops its end of the channel.
 fn stream(job: StreamJob) {
-    let bytes = job.image.bytes();
-    let rounds = plays(bytes);
+    let rounds = plays(job.image.bytes());
     let mut round = 0u32;
     loop {
-        let Some(frames) = frames_of(bytes) else {
+        let Some(mut frames) = frames_of_image(Arc::clone(&job.image)) else {
             let _ = job.sender.send(Decoded::End);
             return;
         };
         let mut any = false;
-        for frame in frames {
+        loop {
+            let next_frame = {
+                let _permit = DecodePermit::acquire();
+                frames.next()
+            };
+            let Some(frame) = next_frame else {
+                break;
+            };
             let Ok(frame) = frame else {
                 break;
             };
             any = true;
-            let (delay, buffer) = prepared(frame, job.size, job.cover, job.post.as_ref());
+            let (delay, buffer) = {
+                let _permit = DecodePermit::acquire();
+                prepared(frame, job.size, job.cover, job.post.as_ref())
+            };
             if job.sender.send(Decoded::Frame(delay, buffer)).is_err() {
                 return;
             }

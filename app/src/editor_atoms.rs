@@ -304,10 +304,12 @@ fn raw_at(rest: &str) -> Option<(RawKind, usize)> {
             })
         }
         ':' => {
-            // `:[a-zA-Z0-9_~]+:`
+            // `:[a-zA-Z0-9_~+-]+:` (includes shortcodes like `:+1:`, `:-1:`, `:e-mail:`, `:t-rex:`).
             let run = body
                 .bytes()
-                .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_' || *byte == b'~')
+                .take_while(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'~' | b'+' | b'-')
+                })
                 .count();
             (run > 0 && body[run..].starts_with(':'))
                 .then(|| (RawKind::Emoji(body[..run].to_owned()), run + 2))

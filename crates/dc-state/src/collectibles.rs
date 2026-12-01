@@ -38,6 +38,11 @@ impl AvatarDecoration {
     }
 
     pub fn static_url(&self) -> String {
+        if let Some(asset) = self.asset.as_deref().filter(|a| !a.is_empty()) {
+            return format!(
+                "https://cdn.discordapp.com/avatar-decoration-presets/{asset}.png?size=160&passthrough=false"
+            );
+        }
         format!(
             "https://cdn.discordapp.com/media/v1/collectibles-shop/{}/static",
             self.sku_id
