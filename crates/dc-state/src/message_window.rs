@@ -610,11 +610,19 @@ impl<T: Windowed> ChannelWindow<T> {
             self.after.was_at_edge = false;
             return false;
         }
+        let incoming = message.message_id();
+        let previous_len = array.len();
         insert_in_order(array, message);
         if self.at_bottom {
             self.truncate_top(array, TRUNCATE_KEEP);
-        } else if array.len() > TRUNCATE_LIMIT {
-            self.truncate_bottom(array, TRUNCATE_KEEP);
+        } else if array.len() > TRUNCATE_LIMIT
+            && array.len() > previous_len
+            && array
+                .last()
+                .is_some_and(|last| last.message_id() == incoming)
+        {
+            // Detach at the previous newest row. The reader can be anywhere in the visible history.
+            self.truncate_bottom(array, previous_len);
         }
         true
     }
@@ -917,7 +925,7 @@ mod tests {
     }
 
     #[test]
-    fn a_message_at_the_bottom_cuts_the_top_and_one_scrolled_up_cuts_the_bottom() {
+    fn arrivals_follow_the_tail_or_preserve_every_existing_row_while_reading() {
         let mut window = ready();
         window.at_bottom = true;
         let mut array = range(1, 80);
@@ -929,9 +937,9 @@ mod tests {
         let mut window = ready();
         let mut array = range(1, 80);
         window.receive_message(&mut array, M(200));
-        assert_eq!(array.len(), TRUNCATE_KEEP);
+        assert_eq!(array, range(1, 80));
         assert!(window.has_more_after);
-        assert_eq!(array.last(), Some(&M(TRUNCATE_KEEP as u64)));
+        assert_eq!(window.after.messages, vec![M(200)]);
     }
 
     #[test]

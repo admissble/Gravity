@@ -713,6 +713,7 @@ enum Row {
     Spacer,
     PluginScheduled(crate::plugins::scheduled_messages::ScheduledMessage),
     Message {
+        id: Id,
         index: usize,
         head: bool,
     },
@@ -2388,6 +2389,12 @@ impl Root {
                 // Capture before dispatch changes the message indices that the current rows refer to.
                 let message_anchor = rebuild_messages.then(|| self.scroll_anchor()).flatten();
                 if name == "MESSAGE_CREATE" {
+                    if affects_open_channel && let Some(channel) = self.channel {
+                        let at_bottom = self.shows_present();
+                        if let Some(window) = self.stores.windows.get_mut(&channel) {
+                            window.at_bottom = at_bottom;
+                        }
+                    }
                     self.send_echo(&data);
                 }
                 let incoming_arrival = (name == "MESSAGE_CREATE")
@@ -5333,7 +5340,11 @@ impl Root {
                     }
                 };
                 if open {
-                    self.rows.push(Row::Message { index, head: true });
+                    self.rows.push(Row::Message {
+                        id: message.id,
+                        index,
+                        head: true,
+                    });
                 }
                 continue;
             }
@@ -5346,7 +5357,11 @@ impl Root {
                 divided = true;
                 head = true;
             }
-            self.rows.push(Row::Message { index, head });
+            self.rows.push(Row::Message {
+                id: message.id,
+                index,
+                head,
+            });
             if in_post && Some(message.id) == self.channel {
                 self.rows.push(Row::PostActions);
             }
@@ -11218,7 +11233,7 @@ impl Root {
                         ),
                 )
                 .into_any_element(),
-            Row::Message { index, head } => {
+            Row::Message { index, head, .. } => {
                 let channel = self.channel.unwrap_or_default();
                 let Some(message) = self
                     .stores

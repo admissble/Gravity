@@ -359,7 +359,7 @@ impl Root {
             .rposition(|row| matches!(row, super::Row::Message { head: true, .. }))
             .unwrap_or(row_ix);
         let ids = self.rows.iter().skip(start).map_while(|row| match row {
-            super::Row::Message { index, head } => Some((*index, *head)),
+            super::Row::Message { index, head, .. } => Some((*index, *head)),
             _ => None,
         });
         group_contains(

@@ -4,7 +4,7 @@
 
 **A native Discord desktop client written in Rust. No Electron, no browser engine for the interface, the same look.**
 
-![Version](https://img.shields.io/badge/version-1.0.0-5865F2?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-1.0.2-5865F2?style=for-the-badge)
 ![Platform](https://img.shields.io/badge/platform-Windows-5865F2?style=for-the-badge&logo=windows&logoColor=white)
 ![Built with](https://img.shields.io/badge/Rust%20%2B%20GPUI-2b2b2b?style=for-the-badge&logo=rust&logoColor=white)
 ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-2b2b2b?style=for-the-badge)

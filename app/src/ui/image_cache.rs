@@ -15,13 +15,11 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-/// Most decoded bytes kept for pictures that are not on screen. The idle budget of the whole process is 150 MB
-///; a screen of avatars, emoji and attachments decodes to about 30 MB, so 32 MiB of recently
-/// seen pictures beside it keeps the last views warm without letting the total drift past the budget.
-pub(super) const BUDGET: usize = 16 * 1024 * 1024;
+/// Target for decoded pictures. Visible images remain protected even above this limit.
+pub(super) const BUDGET: usize = 6 * 1024 * 1024;
 /// A picture not painted for this long is dropped even when the cache is under its budget, so a view that was closed
 /// gives its memory back.
-pub(super) const IDLE_AFTER: Duration = Duration::from_secs(25);
+pub(super) const IDLE_AFTER: Duration = Duration::from_secs(12);
 /// How often the cache looks at what was painted.
 const PERIOD: Duration = Duration::from_secs(2);
 
@@ -206,6 +204,10 @@ pub(super) fn sweep(cx: &mut App) -> bool {
                 cache.painted_merged(window, items, now);
             }
         }
+        let windows = cx.windows();
+        cache
+            .on_screen
+            .retain(|id, _| windows.iter().any(|w| w.window_id().as_u64() == *id));
         let dropped = cache.evict(now);
         (dropped, cache.has_unprotected())
     });

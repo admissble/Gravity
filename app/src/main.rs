@@ -661,6 +661,7 @@ fn run() -> Result<()> {
                 // Close-to-tray intercepts the native close before the window is removed.
                 let main_window = window.window_id();
                 cx.on_window_closed(move |cx, closed| {
+                    ui::image_cache::start(cx);
                     if closed == main_window {
                         cx.quit();
                     }
