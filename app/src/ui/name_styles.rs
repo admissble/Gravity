@@ -237,6 +237,9 @@ fn request_font(font: NameFont, cx: &mut App) {
             if let Ok(mut known) = fonts().lock() {
                 known.insert(font, state);
             }
+            if let Ok(mut empty) = empty_images().lock() {
+                empty.clear();
+            }
             cx.refresh_windows();
         });
     })
@@ -320,6 +323,9 @@ fn default_face(weight: FontWeight, cx: &mut App) -> Option<Arc<Loaded>> {
                         },
                     })),
                 );
+            }
+            if let Ok(mut empty) = empty_images().lock() {
+                empty.clear();
             }
             cx.refresh_windows();
         });
@@ -687,19 +693,12 @@ fn fingerprint(spec: &raster::Spec, text: &str, family: &str) -> u64 {
     hasher.finish()
 }
 
-/// Drops idle rasterized name images and cached raw TTF byte buffers when hidden or idle.
+/// Drops idle rasterized name images when hidden or idle.
+/// Keeps loaded custom font metadata intact so Nitro name fonts never cut in and out across periodic trims.
 pub(super) fn trim_idle() {
     if let Ok(mut images) = image_cache().lock() {
         images.retain(|_, entry| entry.pending || entry.touched.elapsed() < IDLE_AFTER);
         images.shrink_to_fit();
-    }
-    if let Ok(mut faces) = default_faces().lock() {
-        faces.clear();
-        faces.shrink_to_fit();
-    }
-    if let Ok(mut loaded_fonts) = fonts().lock() {
-        loaded_fonts.retain(|_, entry| matches!(entry, FontState::Loading));
-        loaded_fonts.shrink_to_fit();
     }
 }
 

@@ -13972,6 +13972,17 @@ fn code_lines(language: Option<&str>, text: &str) -> Vec<AnyElement> {
 
 /// Minimize, maximize and close. They sit in the official `systemBar`, above every layer and its scrim.
 fn window_controls() -> impl IntoElement {
+    #[cfg(windows)]
+    fn windows_hwnd(window: &gpui::Window) -> Option<windows::Win32::Foundation::HWND> {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+            RawWindowHandle::Win32(handle) => Some(windows::Win32::Foundation::HWND(
+                handle.hwnd.get() as *mut std::ffi::c_void,
+            )),
+            _ => None,
+        }
+    }
+
     let control = |id: &'static str, name: &str, area: WindowControlArea| {
         let close = id == "close";
         let hover_background = if close {
@@ -13996,6 +14007,53 @@ fn window_controls() -> impl IntoElement {
             // gpui answers with the first control area under the pointer: the drag area behind must not count.
             .occlude()
             .window_control_area(area)
+            // Fallback click handler for cases where WM_NCHITTEST does not dispatch WM_NCLBUTTONUP (e.g. fullscreen
+            // or stale mouse hit-test); stop_propagation prevents double-handling in GPUI's NC mouse-up path.
+            .on_click(move |_, window, cx| {
+                match area {
+                    WindowControlArea::Min => window.minimize_window(),
+                    WindowControlArea::Max => {
+                        if window.is_fullscreen() {
+                            window.toggle_fullscreen();
+                        } else {
+                            #[cfg(windows)]
+                            if let Some(hwnd) = windows_hwnd(window) {
+                                use windows::Win32::UI::WindowsAndMessaging::{
+                                    SW_MAXIMIZE, SW_NORMAL, ShowWindowAsync,
+                                };
+                                let cmd = if window.is_maximized() {
+                                    SW_NORMAL
+                                } else {
+                                    SW_MAXIMIZE
+                                };
+                                unsafe {
+                                    let _ = ShowWindowAsync(hwnd, cmd);
+                                }
+                            } else {
+                                window.zoom_window();
+                            }
+                            #[cfg(not(windows))]
+                            window.zoom_window();
+                        }
+                    }
+                    WindowControlArea::Close => {
+                        #[cfg(windows)]
+                        if let Some(hwnd) = windows_hwnd(window) {
+                            use windows::Win32::Foundation::{LPARAM, WPARAM};
+                            use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+                            unsafe {
+                                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                            }
+                        } else {
+                            window.remove_window();
+                        }
+                        #[cfg(not(windows))]
+                        window.remove_window();
+                    }
+                    WindowControlArea::Drag => {}
+                }
+                cx.stop_propagation();
+            })
             .hover(|style| style.bg(color(hover_background)))
             .when(!close, |button| {
                 button.active(|style| style.bg(color("--interactive-background-active")))

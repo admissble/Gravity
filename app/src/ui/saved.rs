@@ -186,19 +186,23 @@ impl Root {
     ) {
         // `minToastDurationMs` (Accessibility, Notification Duration) lengthens the toast; never below the 3s default.
         let duration = std::time::Duration::from_millis(self.toast_duration_ms().max(3000));
+        let until = Instant::now() + duration;
         self.app_toast = Some(AppToast {
             message,
             icon: None,
             success,
-            until: Instant::now() + duration,
+            until,
         });
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(duration).await;
+            // Windows wait timers can wake slightly early; wait until `until` actually elapses.
+            while let Some(remaining) = until.checked_duration_since(Instant::now()) {
+                cx.background_executor().timer(remaining).await;
+            }
             let _ = this.update(cx, |this, cx| {
                 if this
                     .app_toast
                     .as_ref()
-                    .is_some_and(|toast| toast.until <= Instant::now())
+                    .is_some_and(|toast| toast.until == until)
                 {
                     this.app_toast = None;
                     cx.notify();
