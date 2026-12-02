@@ -17,8 +17,8 @@ use std::{
 };
 
 pub(super) const PREFIX: &str = "gifv:";
-const TOTAL_DECODED: usize = 48 * 1024 * 1024;
-const TOTAL_ENCODED: usize = 16 * 1024 * 1024;
+const TOTAL_DECODED: usize = 20 * 1024 * 1024;
+const TOTAL_ENCODED: usize = 4 * 1024 * 1024;
 const DECODE_RESERVE: usize = crate::video_clip::MAX_DECODED;
 /// A download that fails is tried once more the next time its embed comes into view.
 const FETCH_ATTEMPTS: u8 = 2;

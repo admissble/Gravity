@@ -687,6 +687,22 @@ fn fingerprint(spec: &raster::Spec, text: &str, family: &str) -> u64 {
     hasher.finish()
 }
 
+/// Drops idle rasterized name images and cached raw TTF byte buffers when hidden or idle.
+pub(super) fn trim_idle() {
+    if let Ok(mut images) = image_cache().lock() {
+        images.retain(|_, entry| entry.pending || entry.touched.elapsed() < IDLE_AFTER);
+        images.shrink_to_fit();
+    }
+    if let Ok(mut faces) = default_faces().lock() {
+        faces.clear();
+        faces.shrink_to_fit();
+    }
+    if let Ok(mut loaded_fonts) = fonts().lock() {
+        loaded_fonts.retain(|_, entry| matches!(entry, FontState::Loading));
+        loaded_fonts.shrink_to_fit();
+    }
+}
+
 /// Drops the images nobody painted for a while.
 fn evict_idle(window: &mut Window, cx: &mut App) {
     static LAST: OnceLock<Mutex<Instant>> = OnceLock::new();
@@ -716,6 +732,11 @@ fn evict_idle(window: &mut Window, cx: &mut App) {
     }
 }
 
+fn empty_images() -> &'static Mutex<std::collections::HashSet<(u64, bool)>> {
+    static EMPTY: OnceLock<Mutex<std::collections::HashSet<(u64, bool)>>> = OnceLock::new();
+    EMPTY.get_or_init(Mutex::default)
+}
+
 /// The image of a name's effect, if it is ready; asks for it when it is not. `animated` asks for the whole loop.
 fn image(
     key: u64,
@@ -726,6 +747,12 @@ fn image(
 ) -> Option<Arc<RenderImage>> {
     // A clock held at one moment (capture) renders only that frame, under its own key.
     let key = held.map_or(key, |at| key ^ u64::from(at.to_bits()).rotate_left(32));
+    if empty_images()
+        .lock()
+        .is_ok_and(|empty| empty.contains(&(key, animated)))
+    {
+        return None;
+    }
     let mut images = image_cache().lock().ok()?;
     let entry = images.entry((key, animated)).or_insert(Entry {
         image: None,
@@ -751,6 +778,7 @@ fn image(
         });
         cx.spawn(async move |cx| {
             let frames: Vec<raster::Frame> = task.await;
+            let has_frames = !frames.is_empty();
             cx.update(|cx| {
                 let frames: Vec<image::Frame> = frames
                     .into_iter()
@@ -759,13 +787,21 @@ fn image(
                     })
                     .map(image::Frame::new)
                     .collect();
+                let rendered = (!frames.is_empty()).then(|| Arc::new(RenderImage::new(frames)));
+                if rendered.is_none()
+                    && let Ok(mut empty) = empty_images().lock()
+                {
+                    empty.insert((key, animated));
+                }
                 if let Ok(mut images) = image_cache().lock()
                     && let Some(entry) = images.get_mut(&(key, animated))
                 {
                     entry.pending = false;
-                    entry.image = (!frames.is_empty()).then(|| Arc::new(RenderImage::new(frames)));
+                    entry.image = rendered;
                 }
-                cx.refresh_windows();
+                if has_frames {
+                    cx.refresh_windows();
+                }
             });
         })
         .detach();

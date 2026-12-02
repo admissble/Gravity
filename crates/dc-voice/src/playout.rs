@@ -14,9 +14,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 
-const INGRESS_PACKET_CAP: usize = 256;
-const INGRESS_CONTROL_CAP: usize = 128;
-const RETIRED_DECODER_CAP: usize = 512;
+const INGRESS_PACKET_CAP: usize = 64;
+const INGRESS_CONTROL_CAP: usize = 64;
+const RETIRED_DECODER_CAP: usize = 32;
 const RENDER_TAP_RING: usize = 32;
 const CLIPS_TAP_RING: usize = 32;
 const VOICE_AUDIBLE: f32 = 0.002;

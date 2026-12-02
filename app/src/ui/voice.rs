@@ -624,6 +624,19 @@ impl Root {
         super::voice_panel::rtc_debug::clear_live_rtc_stats(cx);
         self.sync_dm_call_idle_timer(cx);
         self.sync_ptt_hook();
+        dc_media::trim_band_pool();
+        crate::sounds::trim_idle();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(2))
+                .await;
+            let _ = this.update(cx, |this, _| {
+                if this.call.is_none() {
+                    crate::memory_trim::trim_idle();
+                }
+            });
+        })
+        .detach();
         cx.notify();
     }
 

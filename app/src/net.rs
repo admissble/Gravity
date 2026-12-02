@@ -518,7 +518,7 @@ pub(crate) const MESSAGE_PAGE: u32 = dc_state::message_window::INITIAL_PAGE;
 /// Held while a settings-proto PATCH is in flight.
 /// Pictures downloaded at once. Opening a picker or a shop asks for hundreds together; without a limit they all start
 /// at once and the connections, the memory and the CPU are shared out among them.
-static IMAGE_FETCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(48);
+static IMAGE_FETCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(12);
 /// The longest one picture download may take before it counts as failed.
 /// How long the open channel's page may go unanswered before it is asked again on a new connection
 /// (`Client::get_hedged`). A page answers in a few hundred ms; a connection routed to a dead address hung about 7 s.
@@ -719,7 +719,7 @@ fn injected_image_status() -> u16 {
 
 /// Pictures drawn from vector files (Lottie, Rive) at once, each on a blocking thread. Without a limit a picker of
 /// forty stickers starts forty threads that each render a frame.
-static IMAGE_DRAWS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
+static IMAGE_DRAWS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 /// Lottie stills drawn at once. Parsing and preparing one file holds some 30 MB for a moment, and the segment heap kept
 /// the pages that six at once had freed committed: a sticker picker opening took the process from 120 to 440 MB. Two at
 /// a time draw a picker's forty stills in about 150 ms instead of 90, and the picker fills in as soon (one at a time

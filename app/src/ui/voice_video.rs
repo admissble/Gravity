@@ -545,6 +545,17 @@ impl Root {
             for image in self.video.images.retain(|key| !gone.contains(key)) {
                 cx.drop_image(image, None);
             }
+            if self
+                .video
+                .frames
+                .latest
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
+            {
+                dc_media::trim_band_pool();
+                crate::memory_trim::trim_working_set();
+            }
             cx.notify();
         }
         // The sharer's own tile holds its picture while no window of the client is focused

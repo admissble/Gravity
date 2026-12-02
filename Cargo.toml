@@ -160,8 +160,8 @@ opt-level = 3
 
 [profile.release]
 opt-level = 3
-lto = "off"
-codegen-units = 16
+lto = "thin"
+codegen-units = 4
 strip = "symbols"
 
 # Same revisions as vendor/zed/Cargo.toml: gpui is built and tested against these forks.

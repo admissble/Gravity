@@ -56,25 +56,32 @@ fn end_time(config: &Value) -> Option<DateTime<Utc>> {
 
 impl GuildSettings {
     pub fn from_value(entry: &Value) -> Self {
-        let channels = entry["channel_overrides"]
+        let mut channels: HashMap<Id, Override> = entry["channel_overrides"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|channel| {
-                Some((
-                    snowflake(&channel["channel_id"])?,
-                    Override {
-                        flags: channel["flags"].as_u64().unwrap_or(0),
-                        message_notifications: channel["message_notifications"]
-                            .as_u64()
-                            .unwrap_or(INHERIT),
-                        muted: channel["muted"].as_bool().unwrap_or(false),
-                        mute_end: end_time(&channel["mute_config"]),
-                        collapsed: channel["collapsed"].as_bool().unwrap_or(false),
-                    },
-                ))
+                let ov = Override {
+                    flags: channel["flags"].as_u64().unwrap_or(0),
+                    message_notifications: channel["message_notifications"]
+                        .as_u64()
+                        .unwrap_or(INHERIT),
+                    muted: channel["muted"].as_bool().unwrap_or(false),
+                    mute_end: end_time(&channel["mute_config"]),
+                    collapsed: channel["collapsed"].as_bool().unwrap_or(false),
+                };
+                if ov.flags == 0
+                    && ov.message_notifications == INHERIT
+                    && !ov.muted
+                    && ov.mute_end.is_none()
+                    && !ov.collapsed
+                {
+                    return None;
+                }
+                Some((snowflake(&channel["channel_id"])?, ov))
             })
             .collect();
+        channels.shrink_to_fit();
         Self {
             flags: entry["flags"].as_u64().unwrap_or(0),
             message_notifications: entry["message_notifications"]
@@ -126,6 +133,7 @@ impl GuildSettingsStore {
         for entry in ready["entries"].as_array().into_iter().flatten() {
             self.update(entry);
         }
+        self.guilds.shrink_to_fit();
     }
 
     pub fn update(&mut self, entry: &Value) {

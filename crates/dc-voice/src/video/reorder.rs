@@ -12,7 +12,7 @@ use tokio::time::Instant;
 /// Packets a hole may hold back before the window gives up on the chain: libwebrtc's `kPacketBufferMaxSize` of 2048
 /// (`video/rtp_video_stream_receiver2.cc`), which clears its packet buffer and asks for a keyframe only past that. At
 /// 512 a single loss during a 1440p60 keyframe overflowed the window and cost a keyframe request.
-const MAX_PACKETS: u64 = 2048;
+const MAX_PACKETS: u64 = 768;
 /// The same packets at a 1200-byte RTP payload, as a memory bound.
 const MAX_BYTES: usize = MAX_PACKETS as usize * 1200;
 const MAX_PAYLOAD: usize = 4096;

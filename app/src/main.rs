@@ -442,6 +442,13 @@ async fn open_link_when_ready(
     }
 }
 
+static SHARED_RUNTIME: std::sync::OnceLock<tokio::runtime::Handle> = std::sync::OnceLock::new();
+
+/// Shared tokio runtime handle initialized by `run()` so auxiliary subsystems avoid spawning extra runtimes.
+pub(crate) fn shared_runtime_handle() -> Option<&'static tokio::runtime::Handle> {
+    SHARED_RUNTIME.get()
+}
+
 fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -535,12 +542,15 @@ fn run() -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .worker_threads(2)
+        .max_blocking_threads(6)
+        .thread_stack_size(256 * 1024)
         // A panic.log entry names the thread: this one is the network's (gateway, REST, CDN). tokio panics on any I/O
         // driver poll error but an interrupt (`runtime/io/driver.rs`); the one seen, OS error 1450 (no system
         // resources) under a machine-wide shortage, is outside this process: handles, threads and sockets stay flat
         // over a replayed soak and a half hour of the live client. In a release build that panic ends one worker.
         .thread_name("gravity-net")
         .build()?;
+    let _ = SHARED_RUNTIME.set(runtime.handle().clone());
     // With a stored login the network starts now, beside the fonts and the window: the gateway's connection, its
     // READY and the open channel's page do not wait for the first frame.
     let session = match &start {

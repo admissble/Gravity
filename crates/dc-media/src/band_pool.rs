@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use crate::convert::YuvBand;
 use crate::picture::BgraBand;
 
-const MAX_BANDS: usize = 4;
+const MAX_BANDS: usize = 2;
 
 /// Reusable scratch storage for one band execution, avoiding per-frame heap allocations.
 #[derive(Default)]
@@ -253,6 +253,16 @@ pub(crate) fn dispatch(
         },
         None => {
             guard.staging = Some(shared_arc);
+        }
+    }
+}
+
+/// Drops retained scratch/staging allocations in the band pool when calls or video playback stop.
+pub fn trim() {
+    if let Ok(mut guard) = pool().lock() {
+        guard.staging = None;
+        for slot in &mut guard.workers {
+            slot.out = Vec::new();
         }
     }
 }

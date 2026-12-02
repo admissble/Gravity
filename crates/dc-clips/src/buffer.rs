@@ -17,9 +17,8 @@ pub fn now_ms() -> u64 {
     ORIGIN.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
-/// The most video the buffer holds in bytes, whatever the length: a clip length of two minutes at the stream's top
-/// bit rate fits well inside it.
-pub const MAX_VIDEO_BYTES: usize = 384 * 1024 * 1024;
+/// The most video the buffer holds in bytes, whatever the length: capped at 48 MiB to keep Go Live streams lean.
+pub const MAX_VIDEO_BYTES: usize = 48 * 1024 * 1024;
 
 /// An SPS and a PPS NAL unit (without start codes).
 pub type ParameterSets = (Vec<u8>, Vec<u8>);

@@ -66,7 +66,7 @@ impl Root {
             .iter()
             .flat_map(|g| g.channels.iter())
             .find(|c| c.id == channel_id)
-            .and_then(|c| c.default_reaction_emoji.clone());
+            .and_then(|c| c.default_reaction_emoji.as_deref().cloned());
         self.forum_default_reaction_modal = Some(ForumDefaultReactionModal {
             channel_id,
             initial: initial.clone(),

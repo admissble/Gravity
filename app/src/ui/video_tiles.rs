@@ -123,26 +123,15 @@ pub(super) fn render_image_fitted(
     fit: Option<(u32, u32)>,
     colour: dc_media::Colour,
 ) -> Option<Arc<RenderImage>> {
-    let bgra = picture.to_bgra_in(colour)?;
-    let (width, height) = match fit {
+    let (width, height, bgra) = match fit {
         Some((w, h)) if w < picture.width && h < picture.height => {
-            dc_media::fit_size(picture.width, picture.height, w, h)
+            let (dw, dh) = dc_media::fit_size(picture.width, picture.height, w, h);
+            let scaled = picture.to_bgra_scaled_in(dw, dh, colour)?;
+            (dw, dh, scaled)
         }
-        _ => {
-            let buffer = image::RgbaImage::from_raw(picture.width, picture.height, bgra)?;
-            return Some(Arc::new(
-                RenderImage::new(vec![image::Frame::new(buffer)]).transient(),
-            ));
-        }
+        _ => (picture.width, picture.height, picture.to_bgra_in(colour)?),
     };
-    let small = dc_media::shrink_packed(
-        &bgra,
-        picture.width as usize,
-        picture.height as usize,
-        width as usize,
-        height as usize,
-    )?;
-    let buffer = image::RgbaImage::from_raw(width, height, small)?;
+    let buffer = image::RgbaImage::from_raw(width, height, bgra)?;
     Some(Arc::new(
         RenderImage::new(vec![image::Frame::new(buffer)]).transient(),
     ))
@@ -163,7 +152,7 @@ const SHOWN_FRESH: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A picture is shrunk before upload only when the largest view draws it at most this share of its size. Drawn
 /// larger, one bilinear tap per screen pixel still touches every source pixel and the picture stays whole.
-const SHRINK_BELOW: f32 = 0.75;
+const SHRINK_BELOW: f32 = 0.90;
 
 /// Where each source was drawn in the last frames, so a picture is uploaded no larger than its largest view needs.
 #[derive(Default)]
@@ -531,10 +520,12 @@ mod tests {
         // A taller box than the picture's shape: the width decides.
         sizes.note(key, Shown::Contain(960., 900.), now);
         assert_eq!(sizes.fit(&key, 2560, 1440, now), Some((960, 540)));
-        // The largest view wins; one drawn at more than three quarters keeps it whole.
+        // The largest view wins; one drawn past `SHRINK_BELOW` (90%) keeps it whole.
         sizes.note(key, Shown::Contain(1280., 720.), now);
         assert_eq!(sizes.fit(&key, 2560, 1440, now), Some((1280, 720)));
         sizes.note(key, Shown::Contain(2000., 1125.), now);
+        assert_eq!(sizes.fit(&key, 2560, 1440, now), Some((2000, 1125)));
+        sizes.note(key, Shown::Contain(2400., 1350.), now);
         assert_eq!(sizes.fit(&key, 2560, 1440, now), None);
         // Whole and stale notes.
         let mut sizes = ShownSizes::default();

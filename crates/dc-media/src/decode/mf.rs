@@ -16,7 +16,7 @@ use windows::Win32::{
     System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
 };
 
-const MAX_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_OUTPUT_BYTES: usize = 12 * 1024 * 1024;
 /// 100 ns units per picture at a nominal 30 fps; only monotonicity matters to the decoder.
 const TICKS_PER_PICTURE: i64 = 333_333;
 

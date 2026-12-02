@@ -412,7 +412,7 @@ pub struct Channel {
     /// `default_forum_layout`: 0 not set, 1 list, 2 gallery.
     pub default_forum_layout: u64,
     /// `default_reaction_emoji`: forum/media default post reaction (module 939940).
-    pub default_reaction_emoji: Option<DefaultReactionEmoji>,
+    pub default_reaction_emoji: Option<Box<DefaultReactionEmoji>>,
     /// `linked_lobby.application_id`: application linked to this channel (module 181094 `Ud5ryv`).
     pub linked_lobby_application_id: Option<Id>,
     /// `application_id`: configured application on a `GUILD_APP` channel (type 21, module 98492).
@@ -491,29 +491,44 @@ impl Channel {
     }
 
     fn from_value(value: &Value) -> Option<Self> {
+        let mut name = text(&value["name"]).unwrap_or_default();
+        name.shrink_to_fit();
+        let mut overwrites = permissions::Overwrite::list(&value["permission_overwrites"]);
+        overwrites.shrink_to_fit();
+        let mut topic = text(&value["topic"]);
+        if let Some(t) = &mut topic {
+            t.shrink_to_fit();
+        }
+        let mut available_tags = ForumTag::list(&value["available_tags"]);
+        available_tags.shrink_to_fit();
+        let mut member_list_id = text(&value["member_list_id"]);
+        if let Some(m) = &mut member_list_id {
+            m.shrink_to_fit();
+        }
         Some(Self {
             id: id(&value["id"])?,
-            name: text(&value["name"]).unwrap_or_default(),
+            name,
             kind: ChannelKind::from_u64(value["type"].as_u64()?),
             position: value["position"].as_i64().unwrap_or(0),
             parent_id: id(&value["parent_id"]),
             last_message_id: id(&value["last_message_id"]),
-            overwrites: permissions::Overwrite::list(&value["permission_overwrites"]),
+            overwrites,
             user_limit: value["user_limit"].as_u64().unwrap_or(0),
-            topic: text(&value["topic"]),
+            topic,
             rate_limit_per_user: value["rate_limit_per_user"].as_u64().unwrap_or(0),
             flags: value["flags"].as_u64().unwrap_or(0),
             default_auto_archive_duration: value["default_auto_archive_duration"].as_u64(),
             nsfw: value["nsfw"].as_bool().unwrap_or(false),
-            available_tags: ForumTag::list(&value["available_tags"]),
+            available_tags,
             default_sort_order: value["default_sort_order"].as_u64(),
             default_forum_layout: value["default_forum_layout"].as_u64().unwrap_or(0),
             default_reaction_emoji: DefaultReactionEmoji::from_value(
                 &value["default_reaction_emoji"],
-            ),
+            )
+            .map(Box::new),
             linked_lobby_application_id: id(&value["linked_lobby"]["application_id"]),
             application_id: id(&value["application_id"]),
-            member_list_id: text(&value["member_list_id"]),
+            member_list_id,
         })
     }
 }
@@ -924,7 +939,7 @@ impl Guild {
         };
         let channels = value["channels"].as_array()?;
         let (tag, tag_badge) = guild_tag_pair(properties);
-        Some(Self {
+        let mut guild = Self {
             id: id(&value["id"])?,
             name: text(&properties["name"])?,
             icon: text(&properties["icon"]),
@@ -1014,7 +1029,17 @@ impl Guild {
             emojis: GuildEmoji::list(&value["emojis"]),
             tag,
             tag_badge,
-        })
+        };
+        guild.name.shrink_to_fit();
+        guild.channels.shrink_to_fit();
+        guild.roles.shrink_to_fit();
+        guild.role_permissions.shrink_to_fit();
+        guild.role_info.shrink_to_fit();
+        guild.role_icons.shrink_to_fit();
+        guild.features.shrink_to_fit();
+        guild.threads.shrink_to_fit();
+        guild.emojis.shrink_to_fit();
+        Some(guild)
     }
 
     /// `GUILD_UPDATE`: the guild's own properties, without its channels or the current user's member.

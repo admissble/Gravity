@@ -381,6 +381,70 @@ impl Picture {
         Some(out)
     }
 
+    /// Converts directly to packed BGRA scaled to `(dst_w, dst_h)` without allocating a full-size buffer.
+    pub fn to_bgra_scaled_in(&self, dst_w: u32, dst_h: u32, colour: Colour) -> Option<Vec<u8>> {
+        if !self.is_valid() || dst_w == 0 || dst_h == 0 {
+            return None;
+        }
+        if dst_w >= self.width && dst_h >= self.height {
+            return self.to_bgra_in(colour);
+        }
+        let (src_w, src_h) = (self.width as usize, self.height as usize);
+        let (dw, dh) = (dst_w as usize, dst_h as usize);
+        let mut out = vec![0u8; dw.checked_mul(dh)?.checked_mul(4)?];
+        if self.layout == Layout::Rgba {
+            let src = self.data.as_chunks::<4>().0;
+            for dy in 0..dh {
+                let sy = ((dy * 2 + 1) * src_h / (dh * 2)).min(src_h - 1);
+                let row = &src[sy * src_w..][..src_w];
+                let dst_row = &mut out[dy * dw * 4..][..dw * 4];
+                for (dx, px) in dst_row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let sx = ((dx * 2 + 1) * src_w / (dw * 2)).min(src_w - 1);
+                    let from = row[sx];
+                    *px = [from[2], from[1], from[0], from[3]];
+                }
+            }
+            return Some(out);
+        }
+        if !src_w.is_multiple_of(2) || !src_h.is_multiple_of(2) {
+            return self.to_bgra_in(colour);
+        }
+        let luma_len = src_w * src_h;
+        let planes = Planes {
+            luma: &self.data[..luma_len],
+            chroma: &self.data[luma_len..],
+            width: src_w,
+            height: src_h,
+            interleaved: self.layout == Layout::Nv12,
+            fixed: colour.fixed(),
+        };
+        let fixed = &planes.fixed;
+        let channel = |sum: i32| (sum >> 14).clamp(0, 255) as u8;
+        let sx_map: Vec<usize> = (0..dw)
+            .map(|dx| ((dx * 2 + 1) * src_w / (dw * 2)).min(src_w - 1))
+            .collect();
+        for dy in 0..dh {
+            let sy = ((dy * 2 + 1) * src_h / (dh * 2)).min(src_h - 1);
+            let cy = sy / 2;
+            let luma_row = &planes.luma[sy * src_w..][..src_w];
+            let dst_row = &mut out[dy * dw * 4..][..dw * 4];
+            for (dx, px) in dst_row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let sx = sx_map[dx];
+                let (cb_u, cr_u) = planes.sample(sx / 2, cy);
+                let luma = (i32::from(luma_row[sx]) - fixed.black) * fixed.luma + (1 << 13);
+                let cb = cb_u - 128;
+                let cr = cr_u - 128;
+                *px = [
+                    channel(luma + cb * fixed.cb_b),
+                    channel(luma - (cb * fixed.cb_g + cr * fixed.cr_g)),
+                    channel(luma + cr * fixed.cr_r),
+                    255,
+                ];
+            }
+        }
+        Some(out)
+    }
+
     /// Writes the picture as packed BGRA into `out` (exactly `width * height * 4` bytes). `None` for an invalid picture
     /// or a wrong `out` length.
     ///
@@ -909,5 +973,21 @@ mod tests {
         assert_eq!(out, [1, 2, 3, 4]);
         assert!(pack_plane(&mut out, &[1, 2, 0, 3], 3, 2, 2).is_none());
         assert!(pack_plane(&mut out, &[1, 2], 1, 2, 1).is_none());
+    }
+
+    #[test]
+    fn to_bgra_scaled_in_downscales_directly_preserving_colour() {
+        let mut data = vec![126u8; 8 * 4];
+        data.resize(8 * 4 * 3 / 2, 128);
+        let src = Picture {
+            width: 8,
+            height: 4,
+            layout: Layout::I420,
+            data,
+        };
+        let out = src.to_bgra_scaled_in(4, 2, Colour::default()).unwrap();
+        assert_eq!(out.len(), 4 * 2 * 4);
+        assert!(out.chunks_exact(4).all(|p| p == [128, 128, 128, 255]));
+        assert!(src.to_bgra_scaled_in(0, 2, Colour::default()).is_none());
     }
 }

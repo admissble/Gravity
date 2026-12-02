@@ -140,6 +140,31 @@ impl PresenceStore {
         self.entries.values()
     }
 
+    /// Prunes background guild presences when total guild-scoped entries exceed `max_guild_entries`, keeping all
+    /// friend/DM presences (`scope == None`) and the active guild's presences intact.
+    pub fn prune_background_guilds(&mut self, active_guild: Option<Id>, max_guild_entries: usize) {
+        let guild_count = self
+            .entries
+            .keys()
+            .filter(|(scope, _)| scope.is_some())
+            .count();
+        if guild_count <= max_guild_entries {
+            return;
+        }
+        let mut to_remove = Vec::new();
+        for &(scope, user) in self.entries.keys() {
+            if let Some(guild) = scope
+                && Some(guild) != active_guild
+            {
+                to_remove.push((scope, user));
+            }
+        }
+        let excess = guild_count.saturating_sub(max_guild_entries);
+        for (scope, user) in to_remove.into_iter().take(excess) {
+            self.remove_entry(scope, user);
+        }
+    }
+
     /// 290863: web sessions do not suppress the mobile indicator; online desktop or VR sessions do.
     pub fn is_mobile_online(&self, user: Id) -> bool {
         self.get(user, None).is_some_and(|presence| {

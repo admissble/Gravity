@@ -79,6 +79,50 @@ impl DetectableGame {
             .filter_map(Self::from_json)
             .collect()
     }
+
+    /// Reads only entries and executables matching `os`, dropping unused OS executables and aliases to save RAM.
+    pub fn list_from_json_for_os(body: &Value, os: &str) -> Vec<Self> {
+        body.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|value| {
+                let executables: Vec<Executable> = value["executables"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|entry| entry["os"].as_str() == Some(os))
+                    .filter_map(|entry| {
+                        Some(Executable {
+                            os: os.to_owned(),
+                            name: normalize_exe_name(entry["name"].as_str()?),
+                            is_launcher: entry["is_launcher"]
+                                .as_bool()
+                                .or_else(|| entry["isLauncher"].as_bool())
+                                .unwrap_or(false),
+                            arguments: entry["arguments"]
+                                .as_str()
+                                .filter(|arguments| !arguments.is_empty())
+                                .map(str::to_owned),
+                        })
+                    })
+                    .collect();
+                if executables.is_empty() {
+                    return None;
+                }
+                let id = value["id"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| value["id"].as_u64().map(|id| id.to_string()))?;
+                let name = value["name"].as_str()?.to_owned();
+                Some(Self {
+                    id,
+                    name,
+                    executables,
+                    aliases: Vec::new(),
+                })
+            })
+            .collect()
+    }
 }
 
 /// `GET /games/detectable/exclusions`: executables that are never games, and patterns for the same.

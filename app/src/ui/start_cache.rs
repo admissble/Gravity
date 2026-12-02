@@ -530,7 +530,9 @@ impl ReadyStore {
     pub(crate) fn seed_compressed(&mut self, compressed: Vec<u8>, settings_proto: Option<String>) {
         self.has_ready = true;
         self.settings_proto = settings_proto;
-        if let Ok(mut inner) = self.inner.lock() {
+        if !enabled()
+            && let Ok(mut inner) = self.inner.lock()
+        {
             inner.compressed = Some(compressed);
         }
     }
@@ -621,11 +623,13 @@ fn process_ready_job(compressed: &mut Option<Vec<u8>>, job: ReadyJob) {
             if let Some(bytes) = encoded {
                 if let Some(path) = path {
                     write_atomic_bytes(&path, &bytes);
+                    *compressed = None;
+                } else {
+                    *compressed = Some(bytes);
                 }
                 if let Some(legacy) = legacy {
                     let _ = std::fs::remove_file(legacy);
                 }
-                *compressed = Some(bytes);
             }
         }
         #[cfg(test)]
@@ -639,36 +643,50 @@ fn process_ready_job(compressed: &mut Option<Vec<u8>>, job: ReadyJob) {
             if let Some(bytes) = encoded {
                 if let Some(path) = path {
                     write_atomic_bytes(&path, &bytes);
+                    *compressed = None;
+                } else {
+                    *compressed = Some(bytes);
                 }
                 if let Some(legacy) = legacy {
                     let _ = std::fs::remove_file(legacy);
                 }
-                *compressed = Some(bytes);
             }
         }
         ReadyJob::PatchDms { patch, path } => {
-            let Some(current) = compressed.as_deref() else {
+            let disk = compressed
+                .is_none()
+                .then(|| path.as_deref().and_then(|p| std::fs::read(p).ok()))
+                .flatten();
+            let Some(current) = compressed.as_deref().or(disk.as_deref()) else {
                 return;
             };
             let Some(mut wrapped) = decode_zstd_json_bytes(current, MAX_READY_BYTES + 1024) else {
                 return;
             };
+            drop(disk);
             let mut ready = wrapped["ready"].take();
             apply_dm_patch(&mut ready, patch);
             if let Some(bytes) = encode_trimmed_ready(&ready) {
                 if let Some(path) = path {
                     write_atomic_bytes(&path, &bytes);
+                    *compressed = None;
+                } else {
+                    *compressed = Some(bytes);
                 }
-                *compressed = Some(bytes);
             }
         }
         ReadyJob::PatchSettings { settings, path } => {
-            let Some(current) = compressed.as_deref() else {
+            let disk = compressed
+                .is_none()
+                .then(|| path.as_deref().and_then(|p| std::fs::read(p).ok()))
+                .flatten();
+            let Some(current) = compressed.as_deref().or(disk.as_deref()) else {
                 return;
             };
             let Some(mut wrapped) = decode_zstd_json_bytes(current, MAX_READY_BYTES + 1024) else {
                 return;
             };
+            drop(disk);
             let mut ready = wrapped["ready"].take();
             if ready["user_settings_proto"].as_str() == Some(settings.as_str()) {
                 return;
@@ -677,8 +695,10 @@ fn process_ready_job(compressed: &mut Option<Vec<u8>>, job: ReadyJob) {
             if let Some(bytes) = encode_trimmed_ready(&ready) {
                 if let Some(path) = path {
                     write_atomic_bytes(&path, &bytes);
+                    *compressed = None;
+                } else {
+                    *compressed = Some(bytes);
                 }
-                *compressed = Some(bytes);
             }
         }
     }

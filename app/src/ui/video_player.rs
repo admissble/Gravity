@@ -223,6 +223,19 @@ impl VideoHub {
         self.stats.iter().any(|known| known == src)
     }
 
+    pub(super) fn is_idle(&self) -> bool {
+        self.entries.values().all(|e| !e.tick.playing)
+    }
+
+    pub(super) fn trim_idle(&mut self) {
+        self.preloaded.clear();
+        self.preloaded.shrink_to_fit();
+        self.pending_retired.clear();
+        self.pending_retired.shrink_to_fit();
+        self.entries.retain(|_, e| e.tick.playing);
+        self.entries.shrink_to_fit();
+    }
+
     pub(super) fn set_stats_copied(&mut self, src: &str) {
         self.stats_copied = Some((src.to_owned(), Instant::now()));
     }

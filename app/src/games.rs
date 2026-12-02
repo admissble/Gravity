@@ -415,11 +415,13 @@ impl Runtime {
             let lists = Arc::make_mut(&mut shared.lists);
             match known {
                 GAMES_KEY => {
-                    lists.games = DetectableGame::list_from_json(body);
+                    lists.games =
+                        DetectableGame::list_from_json_for_os(body, dc_detect::matcher::WINDOWS);
                     shared.games_from_net = true;
                 }
                 NON_GAMES_KEY => {
-                    lists.non_games = DetectableGame::list_from_json(body);
+                    lists.non_games =
+                        DetectableGame::list_from_json_for_os(body, dc_detect::matcher::WINDOWS);
                     shared.non_games_from_net = true;
                 }
                 _ => {
@@ -522,15 +524,16 @@ fn load_disk_cache_into(shared: &Mutex<Shared>, wake: &WakeSignal) {
     let games = value
         .get("games")
         .and_then(|e| e.get("body"))
-        .map(DetectableGame::list_from_json);
+        .map(|body| DetectableGame::list_from_json_for_os(body, dc_detect::matcher::WINDOWS));
     let non_games = value
         .get("nonGames")
         .and_then(|e| e.get("body"))
-        .map(DetectableGame::list_from_json);
+        .map(|body| DetectableGame::list_from_json_for_os(body, dc_detect::matcher::WINDOWS));
     let blocklist = value
         .get("blocklist")
         .and_then(|e| e.get("body"))
         .map(Blocklist::from_json);
+    drop(value);
     let mut updated = false;
     if let Ok(mut guard) = shared.lock() {
         let take_games = !guard.games_from_net && games.is_some();
@@ -570,7 +573,10 @@ pub(crate) fn parse_and_cache_cdn(
     if !value.is_array() {
         return None;
     }
-    let games = Arc::new(DetectableGame::list_from_json(&value));
+    let games = Arc::new(DetectableGame::list_from_json_for_os(
+        &value,
+        dc_detect::matcher::WINDOWS,
+    ));
     persist_cache_part(key, now_ms(), etag, true, Some(&value));
     Some(games)
 }

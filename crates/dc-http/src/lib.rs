@@ -291,7 +291,7 @@ fn pool(identity: &Identity) -> Result<wreq::Client, Error> {
         .emulation(emulation)
         .default_headers(fixed_headers(identity)?)
         .tcp_nodelay(true)
-        .pool_max_idle_per_host(32)
+        .pool_max_idle_per_host(8)
         .build()?)
 }
 

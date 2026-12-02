@@ -31,7 +31,7 @@ fn failed(what: &str, error: impl std::fmt::Display) -> Error {
     Error::failed(format!("hardware H.264 encoder: {what}: {error}"))
 }
 
-const SAMPLE_POOL_LIMIT: usize = 4;
+const SAMPLE_POOL_LIMIT: usize = 2;
 
 struct PooledSample {
     sample: IMFSample,

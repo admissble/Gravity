@@ -32,6 +32,7 @@ mod picture;
 #[cfg(all(test, windows))]
 mod quality;
 
+pub use band_pool::trim as trim_band_pool;
 pub use convert::fit_size;
 pub use encode::Backend;
 pub use picture::{Colour, Layout, Picture, shrink_packed};

@@ -25,7 +25,7 @@ use windows::{
     core::{GUID, Interface},
 };
 
-const MAX_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const TICKS_PER_PICTURE: i64 = 333_333;
 
 fn codec_subtype(codec: VideoCodec) -> Option<GUID> {

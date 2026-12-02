@@ -73,7 +73,7 @@ impl Drop for DataGuard {
 impl Av1SoftwareDecoder {
     pub(super) fn new() -> Result<Self> {
         let threads = std::thread::available_parallelism()
-            .map(|n| n.get().clamp(1, 8) as i32)
+            .map(|n| n.get().clamp(1, 4) as i32)
             .unwrap_or(4);
         // SAFETY: `dav1d_default_settings` initializes every field of `Dav1dSettings`, and `dav1d_open` writes
         // the created context into `ctx`.

@@ -36,9 +36,9 @@ pub(super) const REST_MS: u64 = 10_000;
 /// How long a picture the server refused (a 404) rests before a new demand sends it again.
 pub(super) const REST_PERMANENT_MS: u64 = 300_000;
 /// Most encoded bytes kept for pictures not currently on screen.
-pub(super) const ENCODED_BUDGET: usize = 4 * 1024 * 1024;
+pub(super) const ENCODED_BUDGET: usize = 1536 * 1024;
 /// Off-screen encoded pictures untouched for this long are evicted even under `ENCODED_BUDGET`.
-pub(super) const ENCODED_IDLE_MS: u64 = 20_000;
+pub(super) const ENCODED_IDLE_MS: u64 = 10_000;
 /// Recently drawn or newly arrived pictures are kept across eviction ticks for at least this long.
 pub(super) const ENCODED_RECENT_MS: u64 = 5_000;
 /// Minimum elapsed time before `Images::get` rewrites a key's touch timestamp.
@@ -294,6 +294,12 @@ pub(super) struct Images {
     wake: Wake,
 }
 
+fn is_evictable_sprite(key: &str) -> bool {
+    key.starts_with("sprite:")
+        || key.starts_with("dsprite:")
+        || key.starts_with("button-sprite:")
+}
+
 impl Images {
     /// Records the URL for `key` so it can be loaded again from disk cache or CDN if its encoded bytes are evicted.
     pub(super) fn remember_url(&mut self, key: &str, url: &str) {
@@ -403,8 +409,10 @@ impl Images {
             .map
             .iter()
             .filter_map(|(key, image)| {
-                // Only evict pictures whose URL is known so a later draw reloads them seamlessly.
-                if !self.urls.contains_key(key) || protected_ids.contains(&image.id) {
+                // Evict pictures whose URL is known or sliced emoji sprites backed by disk sheet caches.
+                if (!self.urls.contains_key(key) && !is_evictable_sprite(key))
+                    || protected_ids.contains(&image.id)
+                {
                     return None;
                 }
                 let last = touched.get(key).copied().unwrap_or(0);

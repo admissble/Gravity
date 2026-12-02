@@ -1333,19 +1333,8 @@ fn fetch_video_bytes(url: &str) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err("refusing non-HTTPS video URL".to_owned());
     }
-    static RUNTIME: OnceLock<Option<tokio::runtime::Runtime>> = OnceLock::new();
-    let runtime = RUNTIME
-        .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(1)
-                .enable_all()
-                .build()
-                .ok()
-        })
-        .as_ref()
-        .ok_or("no HTTP runtime")?;
     let url = url.to_owned();
-    runtime.block_on(async move {
+    let fut = async move {
         let fetch = dc_http::download::Fetch {
             max_bytes: MAX_VIDEO_BYTES,
             timeout: Some(Duration::from_secs(60)),
@@ -1360,7 +1349,21 @@ fn fetch_video_bytes(url: &str) -> Result<Vec<u8>, String> {
             }
             Err(error) => Err(error.to_string()),
         }
-    })
+    };
+    if let Some(handle) = crate::shared_runtime_handle() {
+        return handle.block_on(fut);
+    }
+    static FALLBACK: OnceLock<Option<tokio::runtime::Runtime>> = OnceLock::new();
+    let runtime = FALLBACK
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .ok()
+        })
+        .as_ref()
+        .ok_or("no HTTP runtime")?;
+    runtime.block_on(fut)
 }
 
 /// Generates an offline multi-frame H.264 MP4 fixture with `stss` keyframes and distinct colored frames (`[R, G, B]`)

@@ -35,8 +35,12 @@ impl PinStates {
 
     fn note_channel(&mut self, channel: &Value) {
         if let Some(channel_id) = id(&channel["id"]) {
-            self.last
-                .insert(channel_id, time_ms(&channel["last_pin_timestamp"]));
+            let ts = time_ms(&channel["last_pin_timestamp"]);
+            if ts != 0 {
+                self.last.insert(channel_id, ts);
+            } else {
+                self.last.remove(&channel_id);
+            }
         }
     }
 
@@ -81,10 +85,14 @@ impl PinStates {
                         continue;
                     }
                     if let Some(channel) = id(&entry["id"]) {
-                        self.acked
-                            .insert(channel, time_ms(&entry["last_pin_timestamp"]));
+                        let ts = time_ms(&entry["last_pin_timestamp"]);
+                        if ts != 0 {
+                            self.acked.insert(channel, ts);
+                        }
                     }
                 }
+                self.last.shrink_to_fit();
+                self.acked.shrink_to_fit();
             }
             "GUILD_CREATE" => {
                 self.note_channels(&data["channels"]);

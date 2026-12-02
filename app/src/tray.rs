@@ -72,6 +72,7 @@ pub enum Action {
     Acknowledgements = 4,
     Quit = 5,
     CheckUpdates = 6,
+    Hidden = 7,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -176,6 +177,9 @@ impl State {
     }
 
     pub fn allows(self, action: Action) -> bool {
+        if action == Action::Hidden {
+            return true;
+        }
         self.menu()
             .into_iter()
             .flatten()

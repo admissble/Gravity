@@ -453,6 +453,35 @@ pub(crate) fn play_decoded(decoded: Arc<Decoded>, volume: f32) -> Handle {
     handle
 }
 
+fn block_on_shared<F: std::future::Future>(fut: F) -> Result<F::Output, &'static str> {
+    if let Some(handle) = crate::shared_runtime_handle() {
+        return Ok(handle.block_on(fut));
+    }
+    static FALLBACK: OnceLock<Option<tokio::runtime::Runtime>> = OnceLock::new();
+    let runtime = FALLBACK
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .ok()
+        })
+        .as_ref()
+        .ok_or("no runtime")?;
+    Ok(runtime.block_on(fut))
+}
+
+/// Clears decoded UI/external sound PCM buffers when idle or hidden to tray; files are re-decoded from disk on demand.
+pub(crate) fn trim_idle() {
+    if let Ok(mut cached) = cache().lock() {
+        cached.clear();
+        cached.shrink_to_fit();
+    }
+    if let Ok(mut ext) = external_cache().lock() {
+        ext.clear();
+        ext.shrink_to_fit();
+    }
+}
+
 pub(crate) fn load_external_cached(cache_name: &str, url: &str) -> Result<Arc<Decoded>, String> {
     if let Some(decoded) = external_cache()
         .lock()
@@ -470,19 +499,8 @@ pub(crate) fn load_external_cached(cache_name: &str, url: &str) -> Result<Arc<De
         }
         return Ok(arc);
     }
-    static RUNTIME: OnceLock<Option<tokio::runtime::Runtime>> = OnceLock::new();
-    let runtime = RUNTIME
-        .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(1)
-                .enable_all()
-                .build()
-                .ok()
-        })
-        .as_ref()
-        .ok_or("no runtime")?;
     let fetch_url = url.to_owned();
-    let bytes = runtime.block_on(async move {
+    let bytes = block_on_shared(async move {
         let fetch = dc_http::download::Fetch {
             max_bytes: MAX_BYTES,
             timeout: Some(std::time::Duration::from_secs(20)),
@@ -493,7 +511,8 @@ pub(crate) fn load_external_cached(cache_name: &str, url: &str) -> Result<Arc<De
             .await
             .map(|f| f.bytes)
             .map_err(|e| e.to_string())
-    })?;
+    })
+    .map_err(str::to_owned)??;
     let decoded = dc_voice::sound::decode_any(bytes.clone()).map_err(str::to_owned)?;
     if let Some(path) = external_disk_path(cache_name) {
         if let Some(dir) = path.parent() {
@@ -798,19 +817,8 @@ pub(crate) fn fetch_url_limited(url: &str, max_bytes: usize) -> Result<Vec<u8>, 
 
 /// A file from a URL and its `Content-Type` (empty when the answer names none).
 pub(crate) fn fetch_url_typed(url: &str, max_bytes: usize) -> Result<(Vec<u8>, String), String> {
-    static RUNTIME: OnceLock<Option<tokio::runtime::Runtime>> = OnceLock::new();
-    let runtime = RUNTIME
-        .get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(1)
-                .enable_all()
-                .build()
-                .ok()
-        })
-        .as_ref()
-        .ok_or("no runtime")?;
     let url = url.to_owned();
-    runtime.block_on(async move {
+    block_on_shared(async move {
         let asked = std::time::Instant::now();
         let fetch = dc_http::download::Fetch {
             max_bytes,
@@ -831,6 +839,7 @@ pub(crate) fn fetch_url_typed(url: &str, max_bytes: usize) -> Result<(Vec<u8>, S
         );
         Ok((file.bytes, file.content_type))
     })
+    .map_err(str::to_owned)?
 }
 
 #[cfg(test)]

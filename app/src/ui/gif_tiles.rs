@@ -37,11 +37,13 @@ static PAINT_ERRORS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 static LAST_BOUNDS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Decoded frames of every tile on screen together (posters, the frame shown and the frames decoded ahead).
-const TOTAL_DECODED: usize = 16 * 1024 * 1024;
+const TOTAL_DECODED: usize = 10 * 1024 * 1024;
 /// Maximum frames in a looping tile eligible for in-memory playback caching after round 1.
-const MAX_CACHED_LOOP_FRAMES: usize = 240;
+const MAX_CACHED_LOOP_FRAMES: usize = 120;
 /// Maximum decoded RGBA bytes kept for one cached looping tile (small avatars, icons, and decorations).
-const MAX_CACHED_LOOP_BYTES: usize = 1 * 1024 * 1024;
+const MAX_CACHED_LOOP_BYTES: usize = 512 * 1024;
+/// Maximum simultaneous streaming GIF/APNG/WebP decoder threads so bursts never spike OS thread stacks.
+const MAX_ACTIVE_STREAMS: usize = 8;
 /// Maximum wake coalescing window between independent animation subsystems (nameplates and GIF tiles).
 const COALESCE_WINDOW: Duration = Duration::from_millis(34);
 /// Frames a playing tile's decoder may have ready ahead of the one shown.
@@ -591,6 +593,11 @@ impl Cache {
             }
         });
         let mut decoding = self.entries.values().filter(|tile| tile.decoding).count();
+        let mut active_streams = self
+            .entries
+            .values()
+            .filter(|tile| tile.stream.is_some())
+            .count();
         let mut used = self.decoded_used();
         let mut keys: Vec<String> = self.entries.keys().cloned().collect();
         // Older keys first is as good as any order; sorting keeps the budget's choice stable from frame to frame.
@@ -673,7 +680,7 @@ impl Cache {
             }
             if tile.stream.is_none() && !tile.ended {
                 let more = (AHEAD + 2) * tile.frame_bytes();
-                if used + more > TOTAL_DECODED {
+                if active_streams >= MAX_ACTIVE_STREAMS || used + more > TOTAL_DECODED {
                     // No room: the poster stays until a tile leaves the screen.
                     continue;
                 }
@@ -700,6 +707,7 @@ impl Cache {
                     shortest: Duration::MAX,
                 });
                 used += more;
+                active_streams += 1;
             }
             tile.clock.playing = true;
             let Some(stream) = tile.stream.as_mut() else {
@@ -1169,10 +1177,10 @@ impl super::Root {
             &mut |job| jobs.push(job),
         );
         for job in jobs {
-            // A plain thread: the decoder blocks while its frames wait to be shown, which would hold a worker of
-            // the shared pool.
+            // A plain thread with a small stack: the decoder blocks while its frames wait to be shown.
             let _ = std::thread::Builder::new()
                 .name("gif-stream".into())
+                .stack_size(128 * 1024)
                 .spawn(move || stream(job));
         }
         for image in work.retired {

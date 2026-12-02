@@ -401,6 +401,7 @@ unsafe extern "system" fn callback(
             unsafe {
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
+            let _ = native.sender.send(Update::Tray(Action::Hidden));
             return LRESULT(0);
         } else if message == callback_message() && (lparam.0 as u32 >> 16) == ICON_ID {
             match lparam.0 as u32 & 0xffff {

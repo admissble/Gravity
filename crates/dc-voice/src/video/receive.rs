@@ -26,12 +26,12 @@ use tokio::time::Instant;
 
 /// Sources one connection accepts (Serein's `MAX_SOURCES`).
 pub(crate) const MAX_SOURCES: usize = 16;
-/// Decoder threads one connection runs (Serein's `MAX_DECODERS`).
-const MAX_DECODERS: usize = 8;
+/// Decoder threads one connection runs.
+const MAX_DECODERS: usize = 4;
 /// Access units waiting for one decoder.
-const DECODER_QUEUE: usize = 8;
+const DECODER_QUEUE: usize = 2;
 /// Access units a decoder thread holds for their playout time; past this the oldest is decoded at once.
-const MAX_HELD: usize = 32;
+const MAX_HELD: usize = 4;
 /// The longest a decoder thread sleeps before it looks for new access units again.
 const HOLD_STEP: Duration = Duration::from_millis(10);
 /// A source that wants a keyframe is asked again this often while none comes (libwebrtc's video receive stream:

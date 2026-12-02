@@ -127,6 +127,9 @@ impl ReadStates {
                 },
             );
         }
+        self.states.shrink_to_fit();
+        self.latest.shrink_to_fit();
+        self.typed.shrink_to_fit();
     }
 
     pub fn ack(&mut self, data: &Value) {

@@ -49,6 +49,20 @@ impl Root {
             Action::CheckUpdates => {
                 crate::updater::request_check();
             }
+            Action::Hidden => {
+                // Yapfast 500 ms tray-hide trim: shed decoded media/font/UI caches shortly after closing to tray.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(500))
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        if !this.notification_focused {
+                            this.trim_on_hide(cx);
+                        }
+                    });
+                })
+                .detach();
+            }
         }
     }
     #[cfg(feature = "capture")]

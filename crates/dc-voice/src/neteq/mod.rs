@@ -42,7 +42,7 @@ const SAMPLES_10_MS: usize = 480;
 const SAMPLES_20_MS: usize = 960;
 const SAMPLES_30_MS: usize = 1440;
 /// `NetEq::Config::max_packets_in_buffer`'s default.
-pub(crate) const MAX_PACKETS_IN_BUFFER: usize = 200;
+pub(crate) const MAX_PACKETS_IN_BUFFER: usize = 64;
 /// `minimumJitterBufferLevel` of the client's transport options (module 31595): 0.
 const MINIMUM_DELAY_MS: i32 = 0;
 /// `MaxFrameSizePerChannel`: 120 ms.

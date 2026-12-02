@@ -2722,6 +2722,9 @@ impl Root {
                         self.last_ready_cache_save = Some(Instant::now());
                     }
                 }
+                if name == "READY" {
+                    crate::memory_trim::trim_working_set();
+                }
                 if name == "READY_SUPPLEMENTAL" {
                     if self.guild.is_none() {
                         self.request_group_images();
@@ -4348,12 +4351,22 @@ impl Root {
             self.request_image(key, url);
         }
         let now = image_retry::now_ms();
+        let mut need_emoji_sheet = false;
+        let mut need_button_sprites = false;
         for key in self.images.take_misses() {
             if self.images.contains_key(&key) {
                 continue;
             }
             if let Some(url) = self.images.take_evicted_url(&key) {
                 self.request_image(key, url);
+                continue;
+            }
+            if key.starts_with("sprite:") || key.starts_with("dsprite:") {
+                need_emoji_sheet = true;
+                continue;
+            }
+            if key.starts_with("button-sprite:") {
+                need_button_sprites = true;
                 continue;
             }
             match self.images.retries.demand(&key, None, now) {
@@ -4363,6 +4376,12 @@ impl Root {
                 image_retry::Demand::Later(due) => self.images.wake_at(due),
                 image_retry::Demand::Busy => {}
             }
+        }
+        if need_emoji_sheet {
+            let _ = self.requests.send(Request::EmojiSheet);
+        }
+        if need_button_sprites {
+            let _ = self.requests.send(Request::EmojiButtonSprites);
         }
         if let Some(due) = self.images.wake_to_schedule() {
             cx.spawn(async move |this, cx| {
@@ -4428,7 +4447,7 @@ impl Root {
         for (id, icon) in guilds {
             self.request_image(
                 format!("guild:{id}"),
-                format!("https://cdn.discordapp.com/icons/{id}/{icon}.webp?size=96"),
+                format!("https://cdn.discordapp.com/icons/{id}/{icon}.webp?size=64"),
             );
         }
         if let Some(me) = self.stores.current_user.clone() {

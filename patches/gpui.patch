@@ -1,5 +1,5 @@
 diff --git a/crates/gpui/src/app.rs b/crates/gpui/src/app.rs
-index 75da2eb..b21824c 100644
+index 75da2eb6e5..b21824cec7 100644
 --- a/crates/gpui/src/app.rs
 +++ b/crates/gpui/src/app.rs
 @@ -983,6 +983,8 @@ pub struct App {
@@ -159,7 +159,7 @@ index 75da2eb..b21824c 100644
 +    true
 +}
 diff --git a/crates/gpui/src/assets.rs b/crates/gpui/src/assets.rs
-index cb8b47e..b0ab08d 100644
+index cb8b47ed01..b0ab08dc6e 100644
 --- a/crates/gpui/src/assets.rs
 +++ b/crates/gpui/src/assets.rs
 @@ -37,6 +37,8 @@ pub struct ImageId(pub usize);
@@ -200,7 +200,7 @@ index cb8b47e..b0ab08d 100644
      pub fn as_bytes(&self, frame_index: usize) -> Option<&[u8]> {
          self.data
 diff --git a/crates/gpui/src/element.rs b/crates/gpui/src/element.rs
-index 8f980bd..f6040e9 100644
+index 8f980bd53a..c9c56e6572 100644
 --- a/crates/gpui/src/element.rs
 +++ b/crates/gpui/src/element.rs
 @@ -250,6 +250,11 @@ impl GlobalElementId {
@@ -235,7 +235,36 @@ index 8f980bd..f6040e9 100644
      #[inline]
      fn request_layout(&mut self, window: &mut Window, cx: &mut App) -> LayoutId {
          Drawable::request_layout(self, window, cx)
-@@ -650,6 +661,11 @@ where
+@@ -627,12 +638,26 @@ where
+ 
+     #[inline]
+     fn prepaint(&mut self, window: &mut Window, cx: &mut App) {
+-        Drawable::prepaint(self, window, cx);
++        match self.phase {
++            ElementDrawPhase::RequestLayout { .. } | ElementDrawPhase::LayoutComputed { .. } => {
++                Drawable::prepaint(self, window, cx);
++            }
++            ElementDrawPhase::Start | ElementDrawPhase::Prepaint { .. } | ElementDrawPhase::Painted => {}
++        }
+     }
+ 
+     #[inline]
+     fn paint(&mut self, window: &mut Window, cx: &mut App) {
+-        Drawable::paint(self, window, cx);
++        match self.phase {
++            ElementDrawPhase::Prepaint { .. } => {
++                Drawable::paint(self, window, cx);
++            }
++            ElementDrawPhase::RequestLayout { .. } | ElementDrawPhase::LayoutComputed { .. } => {
++                Drawable::prepaint(self, window, cx);
++                Drawable::paint(self, window, cx);
++            }
++            ElementDrawPhase::Start | ElementDrawPhase::Painted => {}
++        }
+     }
+ 
+     #[inline]
+@@ -650,6 +675,11 @@ where
  pub struct AnyElement(ArenaBox<dyn ElementObject>);
  
  impl AnyElement {
@@ -248,7 +277,7 @@ index 8f980bd..f6040e9 100644
      where
          E: 'static + Element,
 diff --git a/crates/gpui/src/elements/anchored.rs b/crates/gpui/src/elements/anchored.rs
-index 12f3f08..90e35f9 100644
+index 12f3f086c1..90e35f9ab8 100644
 --- a/crates/gpui/src/elements/anchored.rs
 +++ b/crates/gpui/src/elements/anchored.rs
 @@ -96,6 +96,12 @@ impl Anchored {
@@ -303,7 +332,7 @@ index 12f3f08..90e35f9 100644
      SwitchAnchor,
  }
 diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
-index 9b34aa2..4216b3b 100644
+index 9b34aa2346..4216b3b7a0 100644
 --- a/crates/gpui/src/elements/div.rs
 +++ b/crates/gpui/src/elements/div.rs
 @@ -799,6 +799,35 @@ pub trait InteractiveElement: Sized {
@@ -407,7 +436,7 @@ index 9b34aa2..4216b3b 100644
                  ((), element_state)
              },
 diff --git a/crates/gpui/src/elements/img.rs b/crates/gpui/src/elements/img.rs
-index a9878f4..3695099 100644
+index a9878f4f70..3695099f60 100644
 --- a/crates/gpui/src/elements/img.rs
 +++ b/crates/gpui/src/elements/img.rs
 @@ -24,6 +24,37 @@ use thiserror::Error;
@@ -459,7 +488,7 @@ index a9878f4..3695099 100644
                          .style
                          .object_fit
 diff --git a/crates/gpui/src/elements/list.rs b/crates/gpui/src/elements/list.rs
-index 4268774..b25dd8f 100644
+index 4268774881..b25dd8fc9c 100644
 --- a/crates/gpui/src/elements/list.rs
 +++ b/crates/gpui/src/elements/list.rs
 @@ -557,7 +557,7 @@ impl ListState {
@@ -553,7 +582,7 @@ index 4268774..b25dd8f 100644
      fn test_scroll_by_positive_and_negative_distance(cx: &mut TestAppContext) {
          let cx = cx.add_empty_window();
 diff --git a/crates/gpui/src/elements/svg.rs b/crates/gpui/src/elements/svg.rs
-index 176072f..caf1731 100644
+index 176072f1c8..caf1731f79 100644
 --- a/crates/gpui/src/elements/svg.rs
 +++ b/crates/gpui/src/elements/svg.rs
 @@ -138,6 +138,9 @@ impl Element for Svg {
@@ -595,8 +624,38 @@ index 176072f..caf1731 100644
                      window
                          .paint_svg(bounds, path.clone(), None, transformation, color, cx)
                          .log_err();
+diff --git a/crates/gpui/src/elements/text.rs b/crates/gpui/src/elements/text.rs
+index ed643841f7..b712c09a9b 100644
+--- a/crates/gpui/src/elements/text.rs
++++ b/crates/gpui/src/elements/text.rs
+@@ -787,19 +787,15 @@ impl TextLayout {
+         })
+     }
+ 
+-    fn prepaint(&self, bounds: Bounds<Pixels>, text: &str) {
++    fn prepaint(&self, bounds: Bounds<Pixels>, _text: &str) {
+         let mut element_state = self.0.borrow_mut();
+-        let element_state = element_state
+-            .as_mut()
+-            .with_context(|| format!("measurement has not been performed on {text}"))
+-            .unwrap();
+-        element_state.bounds = Some(bounds);
++        if let Some(element_state) = element_state.as_mut() {
++            element_state.bounds = Some(bounds);
++        }
+     }
+ 
+-    fn paint(&self, text: &str, window: &mut Window, cx: &mut App) {
+-        self.paint_lines(TextPaintPass::All, window, cx)
+-            .with_context(|| format!("failed to paint {text}"))
+-            .unwrap();
++    fn paint(&self, _text: &str, window: &mut Window, cx: &mut App) {
++        let _ = self.paint_lines(TextPaintPass::All, window, cx);
+     }
+ 
+     /// Paints the backgrounds of the text runs without the glyphs, so that callers can paint
 diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
-index b84bcc5..2e58cab 100644
+index b84bcc5c09..2e58cabcc0 100644
 --- a/crates/gpui/src/platform.rs
 +++ b/crates/gpui/src/platform.rs
 @@ -3095,6 +3095,42 @@ pub enum CursorStyle {
@@ -651,7 +710,7 @@ index b84bcc5..2e58cab 100644
      }
  
 diff --git a/crates/gpui/src/scene.rs b/crates/gpui/src/scene.rs
-index a4116aa..363393f 100644
+index a4116aa525..363393ffc9 100644
 --- a/crates/gpui/src/scene.rs
 +++ b/crates/gpui/src/scene.rs
 @@ -43,6 +43,7 @@ pub struct Scene {
@@ -968,7 +1027,7 @@ index a4116aa..363393f 100644
      pub fn scale(&self, factor: f32) -> Path<ScaledPixels> {
          Path {
 diff --git a/crates/gpui/src/style.rs b/crates/gpui/src/style.rs
-index 323c79e..874abf6 100644
+index 323c79e004..874abf68ff 100644
 --- a/crates/gpui/src/style.rs
 +++ b/crates/gpui/src/style.rs
 @@ -291,6 +291,9 @@ pub struct Style {
@@ -1004,7 +1063,7 @@ index 323c79e..874abf6 100644
              mouse_cursor: None,
              opacity: None,
 diff --git a/crates/gpui/src/styled.rs b/crates/gpui/src/styled.rs
-index aa77a20..e19089e 100644
+index aa77a20a44..e19089e051 100644
 --- a/crates/gpui/src/styled.rs
 +++ b/crates/gpui/src/styled.rs
 @@ -888,6 +888,12 @@ pub trait Styled: Sized {
@@ -1021,7 +1080,7 @@ index aa77a20..e19089e 100644
      #[cfg(debug_assertions)]
      fn debug(mut self) -> Self {
 diff --git a/crates/gpui/src/taffy.rs b/crates/gpui/src/taffy.rs
-index 7c12b5c..937cfe0 100644
+index 7c12b5cb8c..937cfe0b1a 100644
 --- a/crates/gpui/src/taffy.rs
 +++ b/crates/gpui/src/taffy.rs
 @@ -34,6 +34,12 @@ pub struct TaffyLayoutEngine {
@@ -1137,7 +1196,7 @@ index 7c12b5c..937cfe0 100644
 +    }
 +}
 diff --git a/crates/gpui/src/text_system/line.rs b/crates/gpui/src/text_system/line.rs
-index 5691782..fbeb952 100644
+index 5691782151..9fd019e9c4 100644
 --- a/crates/gpui/src/text_system/line.rs
 +++ b/crates/gpui/src/text_system/line.rs
 @@ -142,6 +142,7 @@ impl ShapedLine {
@@ -1191,7 +1250,7 @@ index 5691782..fbeb952 100644
                      if glyph.is_emoji {
                          window.paint_emoji(
 diff --git a/crates/gpui/src/text_system/line_layout.rs b/crates/gpui/src/text_system/line_layout.rs
-index bfccb8b..06149c1 100644
+index bfccb8b704..06149c175e 100644
 --- a/crates/gpui/src/text_system/line_layout.rs
 +++ b/crates/gpui/src/text_system/line_layout.rs
 @@ -269,7 +269,12 @@ impl LineLayout {
@@ -1256,7 +1315,7 @@ index bfccb8b..06149c1 100644
      fn test_wrap_right_to_left_text() {
          for (text, indices, expected_boundaries) in [
 diff --git a/crates/gpui/src/text_system/line_wrapper.rs b/crates/gpui/src/text_system/line_wrapper.rs
-index fea2c79..8b8f15c 100644
+index fea2c7921c..8b8f15c950 100644
 --- a/crates/gpui/src/text_system/line_wrapper.rs
 +++ b/crates/gpui/src/text_system/line_wrapper.rs
 @@ -165,7 +165,15 @@ impl LineWrapper {
@@ -1317,7 +1376,7 @@ index fea2c79..8b8f15c 100644
      fn test_wrap_line_break_opportunities() {
          let mut wrapper = build_wrapper();
 diff --git a/crates/gpui/src/view.rs b/crates/gpui/src/view.rs
-index 3741851..b68f3d9 100644
+index 37418510d9..b68f3d94ec 100644
 --- a/crates/gpui/src/view.rs
 +++ b/crates/gpui/src/view.rs
 @@ -533,6 +533,8 @@ fn prepaint_view(
@@ -1341,7 +1400,7 @@ index 3741851..b68f3d9 100644
                      element
                  });
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 4e2e1a7..17819ab 100644
+index 4e2e1a798c..17819abef4 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -8,8 +8,8 @@ use crate::subscription::SingleSubscriberSet;
@@ -2802,7 +2861,7 @@ index 4e2e1a7..17819ab 100644
 +    }
  }
 diff --git a/crates/gpui_apple/src/metal_atlas.rs b/crates/gpui_apple/src/metal_atlas.rs
-index 8bb14d6..5e98288 100644
+index 8bb14d6079..5e98288f09 100644
 --- a/crates/gpui_apple/src/metal_atlas.rs
 +++ b/crates/gpui_apple/src/metal_atlas.rs
 @@ -557,6 +557,7 @@ mod tests {
@@ -2814,7 +2873,7 @@ index 8bb14d6..5e98288 100644
      }
  
 diff --git a/crates/gpui_apple/src/metal_renderer.rs b/crates/gpui_apple/src/metal_renderer.rs
-index 9b98a23..98c1440 100644
+index 9b98a23a41..98c1440ce0 100644
 --- a/crates/gpui_apple/src/metal_renderer.rs
 +++ b/crates/gpui_apple/src/metal_renderer.rs
 @@ -873,6 +873,7 @@ impl MetalRenderer {
@@ -2826,7 +2885,7 @@ index 9b98a23..98c1440 100644
                      self.draw_quads(range, instance_bindings, viewport_size, &command_encoder)
                  }
 diff --git a/crates/gpui_linux/src/linux/platform.rs b/crates/gpui_linux/src/linux/platform.rs
-index b24300b..a8ff6de 100644
+index b24300bbc2..a8ff6de4eb 100644
 --- a/crates/gpui_linux/src/linux/platform.rs
 +++ b/crates/gpui_linux/src/linux/platform.rs
 @@ -1386,6 +1386,17 @@ pub(super) fn cursor_style_to_icon_names(style: CursorStyle) -> &'static [&'stat
@@ -2848,7 +2907,7 @@ index b24300b..a8ff6de 100644
  }
  
 diff --git a/crates/gpui_linux/src/linux/wayland.rs b/crates/gpui_linux/src/linux/wayland.rs
-index cbc962b..ba36bd6 100644
+index cbc962bcff..ba36bd6ff4 100644
 --- a/crates/gpui_linux/src/linux/wayland.rs
 +++ b/crates/gpui_linux/src/linux/wayland.rs
 @@ -38,5 +38,16 @@ pub(super) fn to_shape(style: CursorStyle) -> Shape {
@@ -2869,7 +2928,7 @@ index cbc962b..ba36bd6 100644
      }
  }
 diff --git a/crates/gpui_macos/src/window.rs b/crates/gpui_macos/src/window.rs
-index 32a6a54..b0addd5 100644
+index 32a6a54009..b0addd5c53 100644
 --- a/crates/gpui_macos/src/window.rs
 +++ b/crates/gpui_macos/src/window.rs
 @@ -2609,6 +2609,18 @@ extern "C" fn reset_cursor_rects(this: &AnyObject, _: Sel) {
@@ -2892,7 +2951,7 @@ index 32a6a54..b0addd5 100644
  
          let bounds: NSRect = msg_send![this, bounds];
 diff --git a/crates/gpui_platform/benches/atlas_upload.rs b/crates/gpui_platform/benches/atlas_upload.rs
-index 8ede1a5..44b256d 100644
+index 8ede1a5bd5..44b256d601 100644
 --- a/crates/gpui_platform/benches/atlas_upload.rs
 +++ b/crates/gpui_platform/benches/atlas_upload.rs
 @@ -189,6 +189,7 @@ fn make_entry(kind: AtlasTextureKind, dimensions: Size<DevicePixels>, index: usi
@@ -2904,7 +2963,7 @@ index 8ede1a5..44b256d 100644
          AtlasTextureKind::Subpixel => unreachable!(),
      };
 diff --git a/crates/gpui_web/src/platform.rs b/crates/gpui_web/src/platform.rs
-index b496aa4..30f7757 100644
+index b496aa4f2b..30f7757809 100644
 --- a/crates/gpui_web/src/platform.rs
 +++ b/crates/gpui_web/src/platform.rs
 @@ -590,6 +590,17 @@ impl Platform for WebPlatform {
@@ -2926,7 +2985,7 @@ index b496aa4..30f7757 100644
  
          self.last_cursor_css.set(css_cursor);
 diff --git a/crates/gpui_wgpu/src/wgpu_atlas.rs b/crates/gpui_wgpu/src/wgpu_atlas.rs
-index b2a7bfe..7c81842 100644
+index b2a7bfeb49..7c8184240a 100644
 --- a/crates/gpui_wgpu/src/wgpu_atlas.rs
 +++ b/crates/gpui_wgpu/src/wgpu_atlas.rs
 @@ -442,6 +442,7 @@ mod tests {
@@ -2954,7 +3013,7 @@ index b2a7bfe..7c81842 100644
          };
          let insert = |key: AtlasKey| {
 diff --git a/crates/gpui_wgpu/src/wgpu_renderer.rs b/crates/gpui_wgpu/src/wgpu_renderer.rs
-index 46f9ffd..ce3a553 100644
+index 46f9ffdb98..ce3a553c35 100644
 --- a/crates/gpui_wgpu/src/wgpu_renderer.rs
 +++ b/crates/gpui_wgpu/src/wgpu_renderer.rs
 @@ -1559,6 +1559,7 @@ impl WgpuRendererCore {
@@ -2966,7 +3025,7 @@ index 46f9ffd..ce3a553 100644
                          let paths = &scene.paths[range];
                          if paths.is_empty() {
 diff --git a/crates/gpui_windows/build.rs b/crates/gpui_windows/build.rs
-index a544f6c..a9ebcee 100644
+index a544f6cf90..a9ebceefcc 100644
 --- a/crates/gpui_windows/build.rs
 +++ b/crates/gpui_windows/build.rs
 @@ -34,6 +34,7 @@ mod shader_compilation {
@@ -2978,7 +3037,7 @@ index a544f6c..a9ebcee 100644
              "path_sprite",
              "underline",
 diff --git a/crates/gpui_windows/src/clipboard.rs b/crates/gpui_windows/src/clipboard.rs
-index 11eb2a8..07bcaf3 100644
+index 11eb2a8129..07bcaf358d 100644
 --- a/crates/gpui_windows/src/clipboard.rs
 +++ b/crates/gpui_windows/src/clipboard.rs
 @@ -4,7 +4,7 @@ use anyhow::Result;
@@ -3097,7 +3156,7 @@ index 11eb2a8..07bcaf3 100644
  }
  
 diff --git a/crates/gpui_windows/src/direct_manipulation.rs b/crates/gpui_windows/src/direct_manipulation.rs
-index 4ad4cc7..1546543 100644
+index 4ad4cc77b3..1546543154 100644
 --- a/crates/gpui_windows/src/direct_manipulation.rs
 +++ b/crates/gpui_windows/src/direct_manipulation.rs
 @@ -26,8 +26,15 @@ pub(crate) struct DirectManipulationHandler {
@@ -3196,7 +3255,7 @@ index 4ad4cc7..1546543 100644
          // A new gesture interrupted inertia, so end the old sequence.
          if current == DIRECTMANIPULATION_RUNNING && previous == DIRECTMANIPULATION_INERTIA {
 diff --git a/crates/gpui_windows/src/direct_write.rs b/crates/gpui_windows/src/direct_write.rs
-index 82ff963..1ba6feb 100644
+index 82ff963c1d..1ba6feb926 100644
 --- a/crates/gpui_windows/src/direct_write.rs
 +++ b/crates/gpui_windows/src/direct_write.rs
 @@ -1631,23 +1631,28 @@ fn apply_font_features(
@@ -3244,7 +3303,7 @@ index 82ff963..1ba6feb 100644
  
      Ok(())
 diff --git a/crates/gpui_windows/src/directx_atlas.rs b/crates/gpui_windows/src/directx_atlas.rs
-index 622c1cb..8ae6180 100644
+index 622c1cb604..8ae6180b33 100644
 --- a/crates/gpui_windows/src/directx_atlas.rs
 +++ b/crates/gpui_windows/src/directx_atlas.rs
 @@ -376,6 +376,7 @@ mod tests {
@@ -3255,12 +3314,57 @@ index 622c1cb..8ae6180 100644
          })
      }
  
+diff --git a/crates/gpui_windows/src/directx_devices.rs b/crates/gpui_windows/src/directx_devices.rs
+index 8e65e6e626..3a5bd1aeab 100644
+--- a/crates/gpui_windows/src/directx_devices.rs
++++ b/crates/gpui_windows/src/directx_devices.rs
+@@ -113,7 +113,12 @@ fn get_adapter(
+     D3D_FEATURE_LEVEL,
+ )> {
+     for adapter_index in 0.. {
+-        let adapter: IDXGIAdapter1 = unsafe { dxgi_factory.EnumAdapters(adapter_index)?.cast()? };
++        let Ok(raw_adapter) = (unsafe { dxgi_factory.EnumAdapters(adapter_index) }) else {
++            break;
++        };
++        let Ok(adapter): Result<IDXGIAdapter1, _> = raw_adapter.cast() else {
++            continue;
++        };
+         if let Ok(desc) = unsafe { adapter.GetDesc1() } {
+             let gpu_name = String::from_utf16_lossy(&desc.Description)
+                 .trim_matches(char::from(0))
+@@ -136,7 +141,19 @@ fn get_adapter(
+         }
+     }
+ 
+-    unreachable!()
++    // Fallback to Microsoft WARP software adapter if no hardware adapter succeeded
++    // (older GPUs, broken drivers, VMs, RDP sessions).
++    let warp: IDXGIAdapter1 = unsafe { dxgi_factory.EnumWarpAdapter()? };
++    let mut context: Option<ID3D11DeviceContext> = None;
++    let mut feature_level = D3D_FEATURE_LEVEL::default();
++    let device = get_device(
++        &warp,
++        Some(&mut context),
++        Some(&mut feature_level),
++        debug_layer_available,
++    )?;
++    log::warn!("Falling back to Microsoft WARP D3D11 software renderer");
++    Ok((warp, device, context.unwrap(), feature_level))
+ }
+ 
+ #[inline]
 diff --git a/crates/gpui_windows/src/directx_renderer.rs b/crates/gpui_windows/src/directx_renderer.rs
-index 4cce3e0..77fb805 100644
+index 4cce3e06cd..2c5b1d4c9f 100644
 --- a/crates/gpui_windows/src/directx_renderer.rs
 +++ b/crates/gpui_windows/src/directx_renderer.rs
-@@ -29,6 +29,14 @@ const RENDER_TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
- const PATH_MULTISAMPLE_COUNT: u32 = 4;
+@@ -25,10 +25,18 @@ use gpui::*;
+ 
+ pub(crate) const DISABLE_DIRECT_COMPOSITION: &str = "GPUI_DISABLE_DIRECT_COMPOSITION";
+ const RENDER_TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
+-// This configuration is used for MSAA rendering on paths only, and it's guaranteed to be supported by DirectX 11.
+-const PATH_MULTISAMPLE_COUNT: u32 = 4;
++// 2x MSAA for intermediate vector path rasterization cuts intermediate GPU/shared memory by 50%.
++const PATH_MULTISAMPLE_COUNT: u32 = 2;
  const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;
  
 +/// gravity: lets the text calibration override what the system reports.
@@ -3274,7 +3378,7 @@ index 4cce3e0..77fb805 100644
  pub(crate) struct FontInfo {
      pub gamma_ratios: [f32; 4],
      pub grayscale_enhanced_contrast: f32,
-@@ -67,6 +75,14 @@ pub(crate) struct DirectXRendererDevices {
+@@ -67,17 +75,34 @@ pub(crate) struct DirectXRendererDevices {
      annotation: Option<ID3DUserDefinedAnnotation>,
  }
  
@@ -3286,19 +3390,35 @@ index 4cce3e0..77fb805 100644
 +    height: u32,
 +}
 +
++struct PathIntermediateResources {
++    texture: ID3D11Texture2D,
++    srv: Option<ID3D11ShaderResourceView>,
++    msaa_texture: Option<ID3D11Texture2D>,
++    msaa_view: Option<ID3D11RenderTargetView>,
++    width: u32,
++    height: u32,
++}
++
  struct DirectXResources {
      // Direct3D rendering objects
      swap_chain: IDXGISwapChain1,
-@@ -79,12 +95,16 @@ struct DirectXResources {
-     path_intermediate_msaa_texture: ID3D11Texture2D,
-     path_intermediate_msaa_view: Option<ID3D11RenderTargetView>,
+     render_target: Option<ID3D11Texture2D>,
+     render_target_view: Option<ID3D11RenderTargetView>,
  
+-    // Path intermediate textures (with MSAA)
+-    path_intermediate_texture: ID3D11Texture2D,
+-    path_intermediate_srv: Option<ID3D11ShaderResourceView>,
+-    path_intermediate_msaa_texture: ID3D11Texture2D,
+-    path_intermediate_msaa_view: Option<ID3D11RenderTargetView>,
++    // Lazy intermediate textures for paths (with MSAA) and backdrop blur
++    path_intermediate: Option<PathIntermediateResources>,
++
 +    // Lazy scratch texture for 2-pass separable backdrop blur
 +    blur: Option<BlurResources>,
-+
+ 
      // Cached viewport
      viewport: D3D11_VIEWPORT,
- }
+@@ -85,6 +110,7 @@ struct DirectXResources {
  
  struct DirectXRenderPipelines {
      shadow_pipeline: PipelineState<Shadow>,
@@ -3306,7 +3426,7 @@ index 4cce3e0..77fb805 100644
      quad_pipeline: PipelineState<Quad>,
      path_rasterization_pipeline: PipelineState<PathRasterizationSprite>,
      path_sprite_pipeline: PipelineState<PathSprite>,
-@@ -98,6 +118,7 @@ struct DirectXGlobalElements {
+@@ -98,6 +124,7 @@ struct DirectXGlobalElements {
      global_params_buffer: Option<ID3D11Buffer>,
      batch_params_buffer: Option<ID3D11Buffer>,
      sampler: Option<ID3D11SamplerState>,
@@ -3314,7 +3434,32 @@ index 4cce3e0..77fb805 100644
  }
  
  struct Annotation<'a>(&'a ID3DUserDefinedAnnotation);
-@@ -368,6 +389,9 @@ impl DirectXRenderer {
+@@ -327,6 +354,24 @@ impl DirectXRenderer {
+         Ok(())
+     }
+ 
++    /// Drops transient intermediate textures and asks DXGI to trim driver/staging memory when minimized or idle.
++    pub(crate) fn trim_memory(&mut self) {
++        if let Some(resources) = self.resources.as_mut() {
++            resources.path_intermediate = None;
++            resources.blur = None;
++        }
++        if let Some(devices) = &self.devices {
++            unsafe {
++                devices.device_context.Flush();
++            }
++            if let Ok(dxgi3) = devices.device.cast::<IDXGIDevice3>() {
++                unsafe {
++                    dxgi3.Trim();
++                }
++            }
++        }
++    }
++
+     pub(crate) fn draw(
+         &mut self,
+         scene: &Scene,
+@@ -368,6 +413,9 @@ impl DirectXRenderer {
                  .map(|annotation| Annotation::new(annotation, HSTRING::from(batch.label())));
              match batch {
                  PrimitiveBatch::Shadows(range) => self.draw_shadows(range.start, range.len()),
@@ -3324,7 +3469,7 @@ index 4cce3e0..77fb805 100644
                  PrimitiveBatch::Quads(range) => self.draw_quads(range.start, range.len()),
                  PrimitiveBatch::Paths(range) => {
                      let paths = &scene.paths[range];
-@@ -389,9 +413,10 @@ impl DirectXRenderer {
+@@ -389,9 +437,10 @@ impl DirectXRenderer {
              .with_context(|| {
                  format!(
                      "scene too large:\
@@ -3336,7 +3481,7 @@ index 4cce3e0..77fb805 100644
                      scene.quads.len(),
                      scene.underlines.len(),
                      scene.monochrome_sprites.len(),
-@@ -596,6 +621,216 @@ impl DirectXRenderer {
+@@ -596,6 +645,221 @@ impl DirectXRenderer {
          )
      }
  
@@ -3451,6 +3596,7 @@ index 4cce3e0..77fb805 100644
 +        let resources = self.resources.as_mut().context("resources missing")?;
 +        let vp_w_u32 = vp_w as u32;
 +        let vp_h_u32 = vp_h as u32;
++        resources.ensure_path_intermediate(&devices.device, vp_w_u32, vp_h_u32, false)?;
 +        let needs_alloc = resources
 +            .blur
 +            .as_ref()
@@ -3474,6 +3620,10 @@ index 4cce3e0..77fb805 100644
 +            .render_target
 +            .as_ref()
 +            .context("missing render target")?;
++        let path_intermediate = resources
++            .path_intermediate
++            .as_ref()
++            .context("missing path intermediate")?;
 +        let blur_res = resources.blur.as_ref().expect("blur resources initialized");
 +        let null_srv: [Option<ID3D11ShaderResourceView>; 1] = [None];
 +
@@ -3489,7 +3639,7 @@ index 4cce3e0..77fb805 100644
 +                    .device_context
 +                    .OMSetRenderTargets(Some(slice::from_ref(&blur_res.rtv)), None);
 +                devices.device_context.CopySubresourceRegion(
-+                    &resources.path_intermediate_texture,
++                    &path_intermediate.texture,
 +                    0,
 +                    src_box.left,
 +                    src_box.top,
@@ -3500,7 +3650,7 @@ index 4cce3e0..77fb805 100644
 +                );
 +                devices.device_context.PSSetShaderResources(
 +                    0,
-+                    Some(slice::from_ref(&resources.path_intermediate_srv)),
++                    Some(slice::from_ref(&path_intermediate.srv)),
 +                );
 +            }
 +            self.pipelines.backdrop_blur_pipeline.draw_range(
@@ -3522,7 +3672,7 @@ index 4cce3e0..77fb805 100644
 +                    .PSSetShaderResources(0, Some(slice::from_ref(&blur_res.srv)));
 +                devices.device_context.PSSetShaderResources(
 +                    2,
-+                    Some(slice::from_ref(&resources.path_intermediate_srv)),
++                    Some(slice::from_ref(&path_intermediate.srv)),
 +                );
 +            }
 +            self.pipelines.backdrop_blur_pipeline.draw_range(
@@ -3553,7 +3703,66 @@ index 4cce3e0..77fb805 100644
      fn draw_quads(&mut self, start: usize, len: usize) -> Result<()> {
          if len == 0 {
              return Ok(());
-@@ -857,8 +1092,14 @@ impl DirectXRenderer {
+@@ -618,16 +882,23 @@ impl DirectXRenderer {
+         }
+ 
+         let devices = self.devices.as_ref().context("devices missing")?;
+-        let resources = self.resources.as_ref().context("resources missing")?;
++        let resources = self.resources.as_mut().context("resources missing")?;
++        let vp_w = resources.viewport.Width.max(1.0) as u32;
++        let vp_h = resources.viewport.Height.max(1.0) as u32;
++        resources.ensure_path_intermediate(&devices.device, vp_w, vp_h, true)?;
++        let path_intermediate = resources
++            .path_intermediate
++            .as_ref()
++            .context("missing path intermediate")?;
+         // Clear intermediate MSAA texture
+         unsafe {
+             devices.device_context.ClearRenderTargetView(
+-                resources.path_intermediate_msaa_view.as_ref().unwrap(),
++                path_intermediate.msaa_view.as_ref().unwrap(),
+                 &[0.0; 4],
+             );
+             // Set intermediate MSAA texture as render target
+             devices.device_context.OMSetRenderTargets(
+-                Some(slice::from_ref(&resources.path_intermediate_msaa_view)),
++                Some(slice::from_ref(&path_intermediate.msaa_view)),
+                 None,
+             );
+         }
+@@ -660,9 +931,9 @@ impl DirectXRenderer {
+         // Resolve MSAA to non-MSAA intermediate texture
+         unsafe {
+             devices.device_context.ResolveSubresource(
+-                &resources.path_intermediate_texture,
++                &path_intermediate.texture,
+                 0,
+-                &resources.path_intermediate_msaa_texture,
++                path_intermediate.msaa_texture.as_ref().unwrap(),
+                 0,
+                 RENDER_TARGET_FORMAT,
+             );
+@@ -704,6 +975,10 @@ impl DirectXRenderer {
+ 
+         let devices = self.devices.as_ref().context("devices missing")?;
+         let resources = self.resources.as_ref().context("resources missing")?;
++        let path_intermediate = resources
++            .path_intermediate
++            .as_ref()
++            .context("missing path intermediate")?;
+         self.pipelines.path_sprite_pipeline.update_buffer(
+             &devices.device,
+             &devices.device_context,
+@@ -713,7 +988,7 @@ impl DirectXRenderer {
+         // Draw the sprites with the path texture
+         self.pipelines.path_sprite_pipeline.draw_with_texture(
+             &devices.device_context,
+-            slice::from_ref(&resources.path_intermediate_srv),
++            slice::from_ref(&path_intermediate.srv),
+             slice::from_ref(&self.globals.sampler),
+             sprites.len() as u32,
+         )
+@@ -857,8 +1132,14 @@ impl DirectXRenderer {
              let render_params: IDWriteRenderingParams1 =
                  factory.CreateRenderingParams().unwrap().cast().unwrap();
              FontInfo {
@@ -3570,23 +3779,107 @@ index 4cce3e0..77fb805 100644
                  subpixel_enhanced_contrast: render_params.GetEnhancedContrast(),
                  is_bgr: render_params.GetPixelGeometry() == DWRITE_PIXEL_GEOMETRY_BGR,
              }
-@@ -908,6 +1149,7 @@ impl DirectXResources {
-             path_intermediate_msaa_texture,
-             path_intermediate_msaa_view,
-             path_intermediate_srv,
+@@ -889,29 +1170,60 @@ impl DirectXResources {
+             )?
+         };
+ 
+-        let (
+-            render_target,
+-            render_target_view,
+-            path_intermediate_texture,
+-            path_intermediate_srv,
+-            path_intermediate_msaa_texture,
+-            path_intermediate_msaa_view,
+-            viewport,
+-        ) = create_resources(devices, &swap_chain, width, height)?;
++        let (render_target, render_target_view, viewport) =
++            create_resources(devices, &swap_chain, width, height)?;
+         set_rasterizer_state(&devices.device, &devices.device_context)?;
+ 
+         Ok(Self {
+             swap_chain,
+             render_target: Some(render_target),
+             render_target_view,
+-            path_intermediate_texture,
+-            path_intermediate_msaa_texture,
+-            path_intermediate_msaa_view,
+-            path_intermediate_srv,
++            path_intermediate: None,
 +            blur: None,
              viewport,
          })
      }
-@@ -934,6 +1176,7 @@ impl DirectXResources {
-         self.path_intermediate_msaa_texture = path_intermediate_msaa_texture;
-         self.path_intermediate_msaa_view = path_intermediate_msaa_view;
-         self.path_intermediate_srv = path_intermediate_srv;
+ 
++    fn ensure_path_intermediate(
++        &mut self,
++        device: &ID3D11Device,
++        width: u32,
++        height: u32,
++        need_msaa: bool,
++    ) -> Result<()> {
++        let size_changed = self
++            .path_intermediate
++            .as_ref()
++            .is_none_or(|p| p.width != width || p.height != height);
++        if size_changed {
++            let (texture, srv) = create_path_intermediate_texture(device, width, height)?;
++            let (msaa_texture, msaa_view) = if need_msaa {
++                let (tex, view) =
++                    create_path_intermediate_msaa_texture_and_view(device, width, height)?;
++                (Some(tex), view)
++            } else {
++                (None, None)
++            };
++            self.path_intermediate = Some(PathIntermediateResources {
++                texture,
++                srv,
++                msaa_texture,
++                msaa_view,
++                width,
++                height,
++            });
++        } else if need_msaa
++            && let Some(p) = self.path_intermediate.as_mut()
++            && p.msaa_texture.is_none()
++        {
++            let (tex, view) =
++                create_path_intermediate_msaa_texture_and_view(device, width, height)?;
++            p.msaa_texture = Some(tex);
++            p.msaa_view = view;
++        }
++        Ok(())
++    }
++
+     #[inline]
+     fn recreate_resources(
+         &mut self,
+@@ -919,21 +1231,12 @@ impl DirectXResources {
+         width: u32,
+         height: u32,
+     ) -> Result<()> {
+-        let (
+-            render_target,
+-            render_target_view,
+-            path_intermediate_texture,
+-            path_intermediate_srv,
+-            path_intermediate_msaa_texture,
+-            path_intermediate_msaa_view,
+-            viewport,
+-        ) = create_resources(devices, &self.swap_chain, width, height)?;
++        let (render_target, render_target_view, viewport) =
++            create_resources(devices, &self.swap_chain, width, height)?;
+         self.render_target = Some(render_target);
+         self.render_target_view = render_target_view;
+-        self.path_intermediate_texture = path_intermediate_texture;
+-        self.path_intermediate_msaa_texture = path_intermediate_msaa_texture;
+-        self.path_intermediate_msaa_view = path_intermediate_msaa_view;
+-        self.path_intermediate_srv = path_intermediate_srv;
++        self.path_intermediate = None;
 +        self.blur = None;
          self.viewport = viewport;
          Ok(())
      }
-@@ -948,6 +1191,13 @@ impl DirectXRenderPipelines {
+@@ -948,6 +1251,13 @@ impl DirectXRenderPipelines {
              4,
              create_blend_state(device)?,
          )?;
@@ -3600,7 +3893,7 @@ index 4cce3e0..77fb805 100644
          let quad_pipeline = PipelineState::new(
              device,
              "quad_pipeline",
-@@ -1000,6 +1250,7 @@ impl DirectXRenderPipelines {
+@@ -1000,6 +1310,7 @@ impl DirectXRenderPipelines {
  
          Ok(Self {
              shadow_pipeline,
@@ -3608,7 +3901,7 @@ index 4cce3e0..77fb805 100644
              quad_pipeline,
              path_rasterization_pipeline,
              path_sprite_pipeline,
-@@ -1057,10 +1308,29 @@ impl DirectXGlobalElements {
+@@ -1057,10 +1368,29 @@ impl DirectXGlobalElements {
              output
          };
  
@@ -3638,7 +3931,7 @@ index 4cce3e0..77fb805 100644
          })
      }
  }
-@@ -1281,6 +1551,23 @@ struct PathSprite {
+@@ -1281,6 +1611,23 @@ struct PathSprite {
      bounds: Bounds<ScaledPixels>,
  }
  
@@ -3662,7 +3955,45 @@ index 4cce3e0..77fb805 100644
  impl Drop for DirectXRenderer {
      fn drop(&mut self) {
          #[cfg(debug_assertions)]
-@@ -1436,6 +1723,20 @@ fn create_path_intermediate_texture(
+@@ -1359,20 +1706,12 @@ fn create_resources(
+     width: u32,
+     height: u32,
+ ) -> Result<(
+-    ID3D11Texture2D,
+-    Option<ID3D11RenderTargetView>,
+-    ID3D11Texture2D,
+-    Option<ID3D11ShaderResourceView>,
+     ID3D11Texture2D,
+     Option<ID3D11RenderTargetView>,
+     D3D11_VIEWPORT,
+ )> {
+     let (render_target, render_target_view) =
+         create_render_target_and_its_view(swap_chain, &devices.device)?;
+-    let (path_intermediate_texture, path_intermediate_srv) =
+-        create_path_intermediate_texture(&devices.device, width, height)?;
+-    let (path_intermediate_msaa_texture, path_intermediate_msaa_view) =
+-        create_path_intermediate_msaa_texture_and_view(&devices.device, width, height)?;
+     let viewport = D3D11_VIEWPORT {
+         TopLeftX: 0.0,
+         TopLeftY: 0.0,
+@@ -1381,15 +1720,7 @@ fn create_resources(
+         MinDepth: 0.0,
+         MaxDepth: 1.0,
+     };
+-    Ok((
+-        render_target,
+-        render_target_view,
+-        path_intermediate_texture,
+-        path_intermediate_srv,
+-        path_intermediate_msaa_texture,
+-        path_intermediate_msaa_view,
+-        viewport,
+-    ))
++    Ok((render_target, render_target_view, viewport))
+ }
+ 
+ #[inline]
+@@ -1436,6 +1767,20 @@ fn create_path_intermediate_texture(
      Ok((texture, Some(shader_resource_view.unwrap())))
  }
  
@@ -3683,7 +4014,7 @@ index 4cce3e0..77fb805 100644
  #[inline]
  fn create_path_intermediate_msaa_texture_and_view(
      device: &ID3D11Device,
-@@ -1490,6 +1791,18 @@ fn set_rasterizer_state(device: &ID3D11Device, device_context: &ID3D11DeviceCont
+@@ -1490,6 +1835,18 @@ fn set_rasterizer_state(device: &ID3D11Device, device_context: &ID3D11DeviceCont
      Ok(())
  }
  
@@ -3702,7 +4033,16 @@ index 4cce3e0..77fb805 100644
  // https://learn.microsoft.com/en-us/windows/win32/api/d3d11/ns-d3d11-d3d11_blend_desc
  #[inline]
  fn create_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
-@@ -1710,6 +2023,7 @@ pub(crate) mod shader_resources {
+@@ -1692,7 +2049,7 @@ fn report_live_objects(device: &ID3D11Device) -> Result<()> {
+     Ok(())
+ }
+ 
+-const BUFFER_COUNT: usize = 3;
++const BUFFER_COUNT: usize = 2;
+ 
+ pub(crate) mod shader_resources {
+     use anyhow::Result;
+@@ -1710,6 +2067,7 @@ pub(crate) mod shader_resources {
      pub(crate) enum ShaderModule {
          Quad,
          Shadow,
@@ -3710,7 +4050,7 @@ index 4cce3e0..77fb805 100644
          Underline,
          PathRasterization,
          PathSprite,
-@@ -1765,6 +2079,10 @@ pub(crate) mod shader_resources {
+@@ -1765,6 +2123,10 @@ pub(crate) mod shader_resources {
                      ShaderTarget::Vertex => SHADOW_VERTEX_BYTES,
                      ShaderTarget::Fragment => SHADOW_FRAGMENT_BYTES,
                  },
@@ -3721,7 +4061,7 @@ index 4cce3e0..77fb805 100644
                  ShaderModule::Underline => match target {
                      ShaderTarget::Vertex => UNDERLINE_VERTEX_BYTES,
                      ShaderTarget::Fragment => UNDERLINE_FRAGMENT_BYTES,
-@@ -1863,6 +2181,7 @@ pub(crate) mod shader_resources {
+@@ -1863,6 +2225,7 @@ pub(crate) mod shader_resources {
              match self {
                  ShaderModule::Quad => "quad",
                  ShaderModule::Shadow => "shadow",
@@ -3729,7 +4069,7 @@ index 4cce3e0..77fb805 100644
                  ShaderModule::Underline => "underline",
                  ShaderModule::PathRasterization => "path_rasterization",
                  ShaderModule::PathSprite => "path_sprite",
-@@ -2056,3 +2375,251 @@ mod dxgi {
+@@ -2056,3 +2419,251 @@ mod dxgi {
          ))
      }
  }
@@ -3982,7 +4322,7 @@ index 4cce3e0..77fb805 100644
 +    }
 +}
 diff --git a/crates/gpui_windows/src/dispatcher.rs b/crates/gpui_windows/src/dispatcher.rs
-index 55f18b5..9fe3928 100644
+index 55f18b50c0..9fe39287b7 100644
 --- a/crates/gpui_windows/src/dispatcher.rs
 +++ b/crates/gpui_windows/src/dispatcher.rs
 @@ -93,6 +93,7 @@ impl WindowsDispatcher {
@@ -3994,10 +4334,29 @@ index 55f18b5..9fe3928 100644
          gpui::profiler::save_task_timing();
      }
 diff --git a/crates/gpui_windows/src/events.rs b/crates/gpui_windows/src/events.rs
-index 4dd0c38..b3e57bc 100644
+index 4dd0c38c03..627216096b 100644
 --- a/crates/gpui_windows/src/events.rs
 +++ b/crates/gpui_windows/src/events.rs
-@@ -956,6 +956,10 @@ impl WindowsWindowInner {
+@@ -97,6 +97,10 @@ impl WindowsWindowInner {
+             WM_CREATE => self.handle_create_msg(handle),
+             WM_MOVE => self.handle_move_msg(handle, lparam),
+             WM_SIZE => self.handle_size_msg(wparam, lparam),
++            WM_SHOWWINDOW if wparam.0 == 0 => {
++                self.state.renderer.borrow_mut().trim_memory();
++                None
++            }
+             WM_GETMINMAXINFO => self.handle_get_min_max_info_msg(lparam),
+             WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => self.handle_size_move_loop(handle),
+             WM_EXITSIZEMOVE | WM_EXITMENULOOP => self.handle_size_move_loop_exit(handle),
+@@ -226,6 +230,7 @@ impl WindowsWindowInner {
+         // Don't resize the renderer when the window is minimized, but record that it was minimized so
+         // that on restore the swap chain can be recreated via `update_drawable_size_even_if_unchanged`.
+         if wparam.0 == SIZE_MINIMIZED as usize {
++            self.state.renderer.borrow_mut().trim_memory();
+             self.state
+                 .restore_from_minimized
+                 .set(self.state.callbacks.request_frame.take());
+@@ -956,6 +961,10 @@ impl WindowsWindowInner {
      }
  
      fn set_display(&self, display: WindowsDisplay) {
@@ -4008,7 +4367,7 @@ index 4dd0c38..b3e57bc 100644
          self.state.display.set(display);
          if let Some(mut callback) = self.state.callbacks.display_changed.take() {
              callback();
-@@ -1167,7 +1171,7 @@ impl WindowsWindowInner {
+@@ -1167,7 +1176,7 @@ impl WindowsWindowInner {
          None
      }
  
@@ -4017,7 +4376,7 @@ index 4dd0c38..b3e57bc 100644
          let had_cursor = self.state.current_cursor.get().is_some();
  
          self.state.current_cursor.set(if lparam.0 == 0 {
-@@ -1176,7 +1180,13 @@ impl WindowsWindowInner {
+@@ -1176,7 +1185,13 @@ impl WindowsWindowInner {
              Some(HCURSOR(lparam.0 as _))
          });
  
@@ -4032,7 +4391,7 @@ index 4dd0c38..b3e57bc 100644
              unsafe { SetCursor(self.state.current_cursor.get()) };
          }
  
-@@ -1315,7 +1325,7 @@ impl WindowsWindowInner {
+@@ -1315,7 +1330,7 @@ impl WindowsWindowInner {
              return None;
          }
          match message {
@@ -4041,7 +4400,7 @@ index 4dd0c38..b3e57bc 100644
              WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
              WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
              _ => unreachable!(),
-@@ -1346,6 +1356,8 @@ impl WindowsWindowInner {
+@@ -1346,6 +1361,8 @@ impl WindowsWindowInner {
  
      fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
          self.state.direct_manipulation.on_pointer_hit_test(wparam);
@@ -4050,7 +4409,7 @@ index 4dd0c38..b3e57bc 100644
          None
      }
  
-@@ -1358,16 +1370,21 @@ impl WindowsWindowInner {
+@@ -1358,16 +1375,21 @@ impl WindowsWindowInner {
              }
              // Validate the region so a nested message pump doesn't keep
              // re-dispatching WM_PAINT for the still-invalid region in a busy
@@ -4076,7 +4435,7 @@ index 4dd0c38..b3e57bc 100644
  
          let events = self.state.direct_manipulation.drain_events();
          if !events.is_empty() {
-@@ -1397,6 +1414,7 @@ impl WindowsWindowInner {
+@@ -1397,6 +1419,7 @@ impl WindowsWindowInner {
          });
  
          self.state.callbacks.request_frame.set(Some(request_frame));
@@ -4086,7 +4445,7 @@ index 4dd0c38..b3e57bc 100644
  
 diff --git a/crates/gpui_windows/src/frame_demand.rs b/crates/gpui_windows/src/frame_demand.rs
 new file mode 100644
-index 0000000..3495ea5
+index 0000000000..3495ea5d25
 --- /dev/null
 +++ b/crates/gpui_windows/src/frame_demand.rs
 @@ -0,0 +1,362 @@
@@ -4453,7 +4812,7 @@ index 0000000..3495ea5
 +    }
 +}
 diff --git a/crates/gpui_windows/src/gpui_windows.rs b/crates/gpui_windows/src/gpui_windows.rs
-index e7a45a0..9106f52 100644
+index e7a45a034d..9106f52f06 100644
 --- a/crates/gpui_windows/src/gpui_windows.rs
 +++ b/crates/gpui_windows/src/gpui_windows.rs
 @@ -11,6 +11,7 @@ mod directx_renderer;
@@ -4473,7 +4832,7 @@ index e7a45a0..9106f52 100644
  pub(crate) use platform::*;
  pub(crate) use system_notifications::*;
 diff --git a/crates/gpui_windows/src/platform.rs b/crates/gpui_windows/src/platform.rs
-index 4cf4b6b..8aab656 100644
+index 4cf4b6be35..8aab656f88 100644
 --- a/crates/gpui_windows/src/platform.rs
 +++ b/crates/gpui_windows/src/platform.rs
 @@ -42,9 +42,15 @@ use gpui::*;
@@ -4578,7 +4937,7 @@ index 4cf4b6b..8aab656 100644
  
          Ok(Box::new(window))
 diff --git a/crates/gpui_windows/src/shaders.hlsl b/crates/gpui_windows/src/shaders.hlsl
-index 2f9a00c..8da2613 100644
+index 2f9a00c418..8da2613470 100644
 --- a/crates/gpui_windows/src/shaders.hlsl
 +++ b/crates/gpui_windows/src/shaders.hlsl
 @@ -1266,3 +1266,96 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
@@ -4679,7 +5038,7 @@ index 2f9a00c..8da2613 100644
 +    return lerp(unblurred, color, alpha);
 +}
 diff --git a/crates/gpui_windows/src/util.rs b/crates/gpui_windows/src/util.rs
-index b3badd8..f3f9621 100644
+index b3badd84d1..f3f96214dd 100644
 --- a/crates/gpui_windows/src/util.rs
 +++ b/crates/gpui_windows/src/util.rs
 @@ -90,7 +90,93 @@ pub(crate) fn windows_credentials_target_name(url: &str) -> String {
@@ -5216,7 +5575,7 @@ index b3badd8..f3f9621 100644
 +    ],
 +};
 diff --git a/crates/gpui_windows/src/vsync.rs b/crates/gpui_windows/src/vsync.rs
-index 5121c41..8eb2964 100644
+index 5121c41b61..8eb29641dd 100644
 --- a/crates/gpui_windows/src/vsync.rs
 +++ b/crates/gpui_windows/src/vsync.rs
 @@ -6,10 +6,16 @@ use std::{
@@ -5388,7 +5747,7 @@ index 5121c41..8eb2964 100644
      }
  }
 diff --git a/crates/gpui_windows/src/window.rs b/crates/gpui_windows/src/window.rs
-index 5d8415a..32ed292 100644
+index 5d8415af72..32ed292aab 100644
 --- a/crates/gpui_windows/src/window.rs
 +++ b/crates/gpui_windows/src/window.rs
 @@ -55,6 +55,8 @@ pub struct WindowsWindowState {

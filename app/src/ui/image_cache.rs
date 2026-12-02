@@ -16,10 +16,10 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// Target for decoded pictures. Visible images remain protected even above this limit.
-pub(super) const BUDGET: usize = 4 * 1024 * 1024;
+pub(super) const BUDGET: usize = 1536 * 1024;
 /// A picture not painted for this long is dropped even when the cache is under its budget, so a view that was closed
 /// gives its memory back.
-pub(super) const IDLE_AFTER: Duration = Duration::from_secs(10);
+pub(super) const IDLE_AFTER: Duration = Duration::from_secs(6);
 /// How often the cache looks at what was painted.
 const PERIOD: Duration = Duration::from_secs(2);
 
@@ -232,15 +232,44 @@ pub(super) fn sweep(cx: &mut App) -> bool {
     more
 }
 
+/// Drops every decoded image from the cache and GPUI asset store (used when hiding or minimizing).
+pub(super) fn drop_all(cx: &mut App) {
+    let drained: Vec<PaintedImage> = CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.on_screen.clear();
+        cache.used = 0;
+        cache
+            .entries
+            .drain()
+            .map(|(_, entry)| entry.value)
+            .collect()
+    });
+    for (image, render) in drained {
+        cx.drop_image(render, None);
+        image.remove_asset(cx);
+    }
+}
+
 thread_local! {
     /// The sweep timer runs.
     static ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static STARTUP_TRIMMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Starts the timer that keeps the cache within its budget, unless it runs. It stops by itself once every picture
 /// left is on screen (nothing can be dropped until a window paints again), so an idle window wakes nothing; the main
 /// view arms it again on each render.
 pub(crate) fn start(cx: &mut App) {
+    if !STARTUP_TRIMMED.replace(true) {
+        cx.spawn(async move |cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(6))
+                .await;
+            let _ = cx.update(sweep);
+            crate::memory_trim::trim_working_set();
+        })
+        .detach();
+    }
     if ARMED.replace(true) {
         return;
     }

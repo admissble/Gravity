@@ -457,18 +457,31 @@ impl Root {
                 self.notification_runtime.clear(channel);
             }
             self.read_current_channel();
-        } else if let Some((channel, _)) = self.unread_from
-            && Some(channel) == self.channel
-            && !self.has_unread_or_mentions(channel)
-            && !self
-                .stores
-                .read_states
-                .states
-                .get(&channel)
-                .is_some_and(|state| state.manual)
-        {
-            self.unread_from = None;
-            self.rebuild_rows();
+        } else {
+            if let Some((channel, _)) = self.unread_from
+                && Some(channel) == self.channel
+                && !self.has_unread_or_mentions(channel)
+                && !self
+                    .stores
+                    .read_states
+                    .states
+                    .get(&channel)
+                    .is_some_and(|state| state.manual)
+            {
+                self.unread_from = None;
+                self.rebuild_rows();
+            }
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(3))
+                    .await;
+                let _ = this.update(cx, |this, _| {
+                    if !this.notification_focused {
+                        this.trim_memory();
+                    }
+                });
+            })
+            .detach();
         }
         cx.notify();
     }
