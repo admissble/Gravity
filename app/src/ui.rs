@@ -492,7 +492,7 @@ static THEME: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
 /// The revision each per-render preparation step last ran at.
 #[derive(Default)]
 struct Prepared {
-    avatars: Option<(u64, Option<Id>, Option<Id>)>,
+    avatars: Option<(u64, Option<Id>, Option<Id>, Option<(Id, Option<Id>)>)>,
     inventory: Option<(u64, Option<Id>, bool)>,
     badge: Option<u64>,
     /// When the unread badge was last refreshed, and whether a refresh is waiting for its turn.
@@ -14223,6 +14223,9 @@ impl Render for Root {
             self.data_revision,
             self.guild,
             self.profile.as_ref().map(|profile| profile.user),
+            self.full_profile
+                .as_ref()
+                .map(|profile| (profile.user, profile.guild)),
         );
         if changed(&mut self.prepared.avatars, avatars) {
             self.prepare_member_avatars(window, cx);

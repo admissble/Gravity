@@ -1784,7 +1784,9 @@ impl Root {
             return 320.;
         }
         if self.sidebar_redesign() {
-            if self.fetched.contains_key(&format!("profile:{}", user.id)) {
+            if self.fetched.contains_key(&format!("profile:{}", user.id))
+                || SHOWN_SIDEBAR.get() == Some(user.id)
+            {
                 // `aside_HbUF2J` is as wide as its card: 8px around it, and a framed card's side margins.
                 320. + 2. * self.sidebar_frame_margins(user.id, self.viewport.1).side
             } else {

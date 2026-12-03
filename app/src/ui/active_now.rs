@@ -20,6 +20,7 @@ const CACHE: &str = "UserAffinitiesStoreV2";
 
 pub(super) struct State {
     body: Value,
+    loaded: bool,
     fetched_at: u64,
     requested_at: Option<u64>,
     tick_running: bool,
@@ -29,6 +30,24 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn ensure_loaded(&mut self) {
+        if self.loaded {
+            return;
+        }
+        self.loaded = true;
+        self.body = crate::storage::get(CACHE).unwrap_or(Value::Null);
+        self.fetched_at = self.body["lastFetched"].as_u64().unwrap_or(0);
+    }
+
+    pub(super) fn trim(&mut self) {
+        if self.loaded {
+            self.body = Value::Null;
+            self.loaded = false;
+        }
+        self.avatars.clear();
+        self.avatars.shrink_to_fit();
+        self.menu = None;
+    }
     /// The affinities in the fetched (snake case) form, from the answer or from the cache it was stored in; `None`
     /// before either. Not in the pinned client's use here: MoreCommands' `/friendcloud` reads them.
     pub(super) fn affinity_rows(&self) -> Option<Vec<Value>> {
@@ -63,10 +82,10 @@ impl State {
 
 impl Default for State {
     fn default() -> Self {
-        let body = crate::storage::get(CACHE).unwrap_or(Value::Null);
         Self {
-            fetched_at: body["lastFetched"].as_u64().unwrap_or(0),
-            body,
+            body: Value::Null,
+            loaded: false,
+            fetched_at: 0,
             requested_at: None,
             tick_running: false,
             avatars: Vec::new(),
@@ -300,6 +319,7 @@ impl Root {
     }
 
     fn active_now_prepare(&mut self, cx: &mut Context<Self>) {
+        self.active_now.ensure_loaded();
         let time = now();
         if self.stores.consents.get("personalization") == Some(&true)
             && time.saturating_sub(self.active_now.fetched_at) > 8 * 60 * 60 * 1000

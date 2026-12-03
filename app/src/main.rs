@@ -442,6 +442,10 @@ async fn open_link_when_ready(
     }
 }
 
+#[cfg(not(feature = "capture"))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 static SHARED_RUNTIME: std::sync::OnceLock<tokio::runtime::Handle> = std::sync::OnceLock::new();
 
 /// Shared tokio runtime handle initialized by `run()` so auxiliary subsystems avoid spawning extra runtimes.

@@ -386,6 +386,11 @@ impl<T: Windowed> ChannelWindow<T> {
         self.error = true;
     }
 
+    /// Clears the `before` cache so external tail trims never stitch stale older pages onto the live window.
+    pub fn clear_before_cache(&mut self) {
+        self.before.clear();
+    }
+
     /// `ChannelMessages.truncateTop(keep)`: the oldest messages go to the before cache.
     pub fn truncate_top(&mut self, array: &mut Vec<T>, keep: usize) {
         if array.len() <= keep {

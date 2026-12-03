@@ -141,25 +141,36 @@ impl PresenceStore {
     }
 
     /// Prunes background guild presences when total guild-scoped entries exceed `max_guild_entries`, keeping all
-    /// friend/DM presences (`scope == None`) and the active guild's presences intact.
-    pub fn prune_background_guilds(&mut self, active_guild: Option<Id>, max_guild_entries: usize) {
+    /// friend/DM presences (`scope == None`), `keep_users` (e.g. DM recipients), and the active guild's presences intact.
+    pub fn prune_background_guilds(
+        &mut self,
+        active_guild: Option<Id>,
+        keep_users: &std::collections::HashSet<Id>,
+        max_guild_entries: usize,
+    ) {
+        let cap = if active_guild.is_none() {
+            max_guild_entries.saturating_mul(2)
+        } else {
+            max_guild_entries
+        };
         let guild_count = self
             .entries
             .keys()
             .filter(|(scope, _)| scope.is_some())
             .count();
-        if guild_count <= max_guild_entries {
+        if guild_count <= cap {
             return;
         }
         let mut to_remove = Vec::new();
         for &(scope, user) in self.entries.keys() {
             if let Some(guild) = scope
                 && Some(guild) != active_guild
+                && !keep_users.contains(&user)
             {
                 to_remove.push((scope, user));
             }
         }
-        let excess = guild_count.saturating_sub(max_guild_entries);
+        let excess = guild_count.saturating_sub(cap);
         for (scope, user) in to_remove.into_iter().take(excess) {
             self.remove_entry(scope, user);
         }

@@ -415,6 +415,15 @@ impl Images {
                 {
                     return None;
                 }
+                // Canvas-painted collectibles and profile badges bypass GPUI's img() protected set; keep them
+                // during normal periodic trims so cached Regions never flicker on idle frames.
+                if idle_ms < u64::MAX
+                    && (key.starts_with("nameplate:")
+                        || key.starts_with("avatar-decoration:")
+                        || key.starts_with("badge:"))
+                {
+                    return None;
+                }
                 let last = touched.get(key).copied().unwrap_or(0);
                 if at_ms.saturating_sub(last) < recent_ms {
                     return None;

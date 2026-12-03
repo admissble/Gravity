@@ -335,14 +335,12 @@ fn trim_guild_owned(guild: Value, last_guild: Option<&str>) -> Value {
 }
 
 /// Writes `bytes` to a sibling temp file and renames it over `path`, so a crash mid-write never leaves a half file.
-fn write_atomic_bytes(path: &Path, bytes: &[u8]) {
+fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> bool {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     let temporary = path.with_extension("tmp");
-    if std::fs::write(&temporary, bytes).is_ok() {
-        let _ = std::fs::rename(&temporary, path);
-    }
+    std::fs::write(&temporary, bytes).is_ok() && std::fs::rename(&temporary, path).is_ok()
 }
 
 /// Writes `value` to `name` beside and renames it over the file, so a crash mid-write never leaves half a file.
@@ -622,8 +620,11 @@ fn process_ready_job(compressed: &mut Option<Vec<u8>>, job: ReadyJob) {
             drop(trimmed);
             if let Some(bytes) = encoded {
                 if let Some(path) = path {
-                    write_atomic_bytes(&path, &bytes);
-                    *compressed = None;
+                    if write_atomic_bytes(&path, &bytes) {
+                        *compressed = None;
+                    } else {
+                        *compressed = Some(bytes);
+                    }
                 } else {
                     *compressed = Some(bytes);
                 }
@@ -642,8 +643,11 @@ fn process_ready_job(compressed: &mut Option<Vec<u8>>, job: ReadyJob) {
             drop(trimmed);
             if let Some(bytes) = encoded {
                 if let Some(path) = path {
-                    write_atomic_bytes(&path, &bytes);
-                    *compressed = None;
+                    if write_atomic_bytes(&path, &bytes) {
+                        *compressed = None;
+                    } else {
+                        *compressed = Some(bytes);
+                    }
                 } else {
                     *compressed = Some(bytes);
                 }
@@ -668,8 +672,11 @@ fn process_ready_job(compressed: &mut Option<Vec<u8>>, job: ReadyJob) {
             apply_dm_patch(&mut ready, patch);
             if let Some(bytes) = encode_trimmed_ready(&ready) {
                 if let Some(path) = path {
-                    write_atomic_bytes(&path, &bytes);
-                    *compressed = None;
+                    if write_atomic_bytes(&path, &bytes) {
+                        *compressed = None;
+                    } else {
+                        *compressed = Some(bytes);
+                    }
                 } else {
                     *compressed = Some(bytes);
                 }
@@ -694,8 +701,11 @@ fn process_ready_job(compressed: &mut Option<Vec<u8>>, job: ReadyJob) {
             ready["user_settings_proto"] = Value::String(settings);
             if let Some(bytes) = encode_trimmed_ready(&ready) {
                 if let Some(path) = path {
-                    write_atomic_bytes(&path, &bytes);
-                    *compressed = None;
+                    if write_atomic_bytes(&path, &bytes) {
+                        *compressed = None;
+                    } else {
+                        *compressed = Some(bytes);
+                    }
                 } else {
                     *compressed = Some(bytes);
                 }
@@ -1863,7 +1873,8 @@ mod tests {
                 legacy: None,
             },
         );
-        assert!(compressed.is_some());
+        assert!(compressed.is_none());
+        assert!(path.exists());
 
         let mut stores = dc_state::Stores::default();
         stores.dispatch(

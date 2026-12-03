@@ -426,6 +426,13 @@ impl Root {
                             badge["description"].as_str().unwrap_or_default(),
                         );
                         let picture = self.images.get(&format!("badge:{icon_hash}")).cloned();
+                        if picture.is_none() {
+                            self.want_image(
+                                format!("badge:{icon_hash}"),
+                                super::cdn::badge_icon(icon_hash),
+                                cx,
+                            );
+                        }
                         let tip = Tip::body(self.badge_tip(user, &id, &description), Side::Top)
                             .after(300);
                         let username = name.clone();
