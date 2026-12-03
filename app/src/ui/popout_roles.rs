@@ -537,10 +537,14 @@ impl Root {
             .border_color(color("--border-subtle"))
             .rounded(px(8.))
             .bg(color("--modal-background"))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
             .child(
                 // `selectField_vWC4bk` focused: a 40px box with the 2px brand border.
                 div()
                     .parity_with_border("profile-role-picker-field", 2.)
+                    .flex_none()
                     .h(px(40.))
                     .w_full()
                     .rounded(px(8.))
@@ -555,6 +559,8 @@ impl Root {
             .child(
                 div()
                     .id("role-picker-list")
+                    .flex_1()
+                    .min_h(px(0.))
                     .mt(px(0.))
                     .p(px(4.))
                     .flex()

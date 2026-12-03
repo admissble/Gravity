@@ -176,6 +176,23 @@ impl Root {
             Some(_) => None,
             None => {
                 self.close_competing_popouts(super::keyboard::Layer::StatusPopout);
+                if let Some(me) = self.stores.current_user.as_ref().map(|u| u.id) {
+                    if !self
+                        .fetched
+                        .contains_key(&super::profile::profile_key(me))
+                    {
+                        let route = match self.guild {
+                            Some(guild) => format!(
+                                "/users/{me}/profile?with_mutual_guilds=false&with_mutual_friends=false&guild_id={guild}"
+                            ),
+                            None => format!(
+                                "/users/{me}/profile?with_mutual_guilds=false&with_mutual_friends=false"
+                            ),
+                        };
+                        self.fetch_user_profile(me, route);
+                    }
+                    self.request_profile_images(me);
+                }
                 Some(StatusPopout::default())
             }
         };
@@ -363,7 +380,7 @@ impl Root {
         let user = self.stores.current_user.clone().unwrap_or_default();
         let avatar = self.images.get(&avatar_source(&user).0).cloned();
         let banner = self.banner_color(&user);
-        let badges = self.badges(user.id);
+        let badges = self.badges(user.id, cx);
         let state = self.stores.status_state();
         let custom_text = state
             .as_ref()
@@ -444,6 +461,7 @@ impl Root {
                                 .children(
                                     avatar.map(|picture| img(picture).size(px(80.)).rounded_full()),
                                 )
+                                .children(self.avatar_decoration_overlay(&user, 80., cx))
                                 .child(super::profile::popout_avatar_hover_overlay(
                                     "status-popout-avatar",
                                 ))

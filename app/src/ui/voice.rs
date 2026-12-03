@@ -1886,8 +1886,21 @@ impl Root {
                     super::plugin_hooks::voice_buttons::ButtonPosition::Right,
                     cx,
                 );
+                let can_move =
+                    !popout && self.my_permission(guild, None, dc_state::permissions::MOVE_MEMBERS);
+                let drag_name: gpui::SharedString = user.display_name().to_owned().into();
                 div()
                     .id(gpui::SharedString::from(format!("{prefix}-{member}")))
+                    .when(can_move, |row| {
+                        row.on_drag(
+                            VoiceMemberDrag {
+                                guild,
+                                user: member,
+                                from_channel: channel,
+                            },
+                            move |_, _, _, cx| cx.new(|_| VoiceMemberDragGhost(drag_name.clone())),
+                        )
+                    })
                     .on_mouse_up(
                         gpui::MouseButton::Right,
                         cx.listener(move |this, event: &gpui::MouseUpEvent, _, cx| {
@@ -2069,6 +2082,30 @@ impl Root {
                     .into_any_element()
             })
             .collect()
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct VoiceMemberDrag {
+    pub(super) guild: Id,
+    pub(super) user: Id,
+    pub(super) from_channel: Id,
+}
+
+struct VoiceMemberDragGhost(gpui::SharedString);
+
+impl gpui::Render for VoiceMemberDragGhost {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+        div()
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(6.))
+            .bg(color("--background-surface-highest"))
+            .border_1()
+            .border_color(color("--border-normal"))
+            .text_size(px(13.))
+            .text_color(color("--text-strong"))
+            .child(self.0.clone())
     }
 }
 

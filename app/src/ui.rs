@@ -4163,7 +4163,10 @@ impl Root {
                 .current_user
                 .as_ref()
                 .is_some_and(|me| me.id == user)
-                && (self.nitro_open || self.settings.is_some() || self.profile_editor.is_some()))
+                && (self.nitro_open
+                    || self.settings.is_some()
+                    || self.profile_editor.is_some()
+                    || self.status_popout.is_some()))
     }
 
     pub(super) fn prefetch_known_wishlist(&mut self, user: Id) {
@@ -7372,9 +7375,38 @@ impl Root {
                 .into_any_element(),
             None => glyph.into_any_element(),
         };
+        let drop_channel = channel.clone();
         div()
             .flex_none()
             .relative()
+            .when(voice, |row| {
+                row.drag_over::<voice::VoiceMemberDrag>(|style, _, _, _| {
+                    style
+                        .rounded(px(4.))
+                        .bg(color("--background-mod-subtle"))
+                })
+                .on_drop(cx.listener(
+                    move |this, drag: &voice::VoiceMemberDrag, _, cx| {
+                        if drag.from_channel == target
+                            || this.guild != Some(drag.guild)
+                            || !this.my_permission(
+                                drag.guild,
+                                Some(&drop_channel),
+                                dc_state::permissions::MOVE_MEMBERS,
+                            )
+                        {
+                            return;
+                        }
+                        let _ = this.requests.send(member_actions::member_patch(
+                            drag.guild,
+                            drag.user,
+                            "channel_id",
+                            serde_json::json!(target.to_string()),
+                        ));
+                        cx.stop_propagation();
+                    },
+                ))
+            })
             .h(px(if two_line {
                 50.
             } else {
@@ -8347,6 +8379,7 @@ impl Root {
                                 })
                             }),
                     )
+                    .children(self.avatar_decoration_overlay(&user, 32., cx))
                     .when(soundboard_ring || voice_ring, |this| {
                         this.child(
                             div()

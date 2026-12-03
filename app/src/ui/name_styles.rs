@@ -223,12 +223,12 @@ fn request_font(font: NameFont, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let bytes = loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(50))
-                .await;
             if let Some(done) = slot.lock().ok().and_then(|mut slot| slot.take()) {
                 break done;
             }
+            cx.background_executor()
+                .timer(Duration::from_millis(5))
+                .await;
         };
         cx.update(|cx| {
             let state = bytes
@@ -300,12 +300,12 @@ fn default_face(weight: FontWeight, cx: &mut App) -> Option<Arc<Loaded>> {
     });
     cx.spawn(async move |cx| {
         let bytes = loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(50))
-                .await;
             if let Some(done) = slot.lock().ok().and_then(|mut slot| slot.take()) {
                 break done;
             }
+            cx.background_executor()
+                .timer(Duration::from_millis(5))
+                .await;
         };
         cx.update(|cx| {
             if let (Some(bytes), Ok(mut known)) = (bytes, default_faces().lock()) {
@@ -528,7 +528,7 @@ fn baseline_shift(plan: &Plan, line: &ShapedLine, line_height: Pixels) -> Pixels
 // Images
 
 const FRAMES_PER_SECOND: f32 = 30.;
-const IDLE_AFTER: Duration = Duration::from_secs(30);
+const IDLE_AFTER: Duration = Duration::from_secs(300);
 
 struct Entry {
     image: Option<Arc<RenderImage>>,
@@ -1141,7 +1141,8 @@ impl Element for NameText {
             let want_y = f32::from(bounds.origin.y) + geometry.top;
             let snapped_x = (want_x * scale).floor() / scale;
             let snapped_y = (want_y * scale).round() / scale;
-            spec.shift_x = want_x - snapped_x;
+            // Keep subpixel shift quantized so minor layout shifts never invalidate the raster cache and snap fonts.
+            spec.shift_x = 0.0;
             let key = fingerprint(&spec, &self.text, &face.family);
             let wants_animation =
                 matches!(shown, Shown::Animated | Shown::AnimatedOnce) && raster::animates(effect);

@@ -212,7 +212,7 @@ impl Root {
         self.profile_banner_fill(user, self.guild)
     }
 
-    pub(super) fn badges(&self, user: Id) -> Vec<AnyElement> {
+    pub(super) fn badges(&self, user: Id, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(body) = self.fetched.get(&profile_key(user)) else {
             return Vec::new();
         };
@@ -222,6 +222,9 @@ impl Root {
             .map(|icon_hash| {
                 let key = format!("badge:{icon_hash}");
                 let picture = self.images.get(&key).cloned();
+                if picture.is_none() {
+                    self.want_image(key, super::cdn::badge_icon(icon_hash), cx);
+                }
                 div()
                     .size(px(20.))
                     .children(picture.map(|picture| img(picture).size(px(20.))))

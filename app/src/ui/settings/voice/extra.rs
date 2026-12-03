@@ -231,14 +231,18 @@ impl Extra {
         };
         if let Some(folder) = voice_folder() {
             let journal = folder.join("attenuation.journal");
-            let restored = dc_voice::recover_attenuation(&journal);
-            if restored > 0 {
-                tracing::info!(
-                    restored,
-                    "audio sessions left lowered by a killed run put back"
-                );
-            }
-            dc_voice::prefs().set_attenuation_journal(Some(journal));
+            dc_voice::prefs().set_attenuation_journal(Some(journal.clone()));
+            let _ = std::thread::Builder::new()
+                .name("voice-attenuation-recover".into())
+                .spawn(move || {
+                    let restored = dc_voice::recover_attenuation(&journal);
+                    if restored > 0 {
+                        tracing::info!(
+                            restored,
+                            "audio sessions left lowered by a killed run put back"
+                        );
+                    }
+                });
         }
         extra.push_all();
         extra
@@ -266,7 +270,13 @@ impl Extra {
         match (self.debug_logging, voice_folder()) {
             (true, Some(folder)) => {
                 if !crate::logging::file_open() {
-                    crate::logging::start_file(&folder);
+                    let _ = std::thread::Builder::new()
+                        .name("voice-debug-log".into())
+                        .spawn(move || {
+                            if !crate::logging::file_open() {
+                                crate::logging::start_file(&folder);
+                            }
+                        });
                 }
             }
             _ => crate::logging::stop_file(),
