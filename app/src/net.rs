@@ -518,7 +518,7 @@ pub(crate) const MESSAGE_PAGE: u32 = dc_state::message_window::INITIAL_PAGE;
 /// Held while a settings-proto PATCH is in flight.
 /// Pictures downloaded at once. Opening a picker or a shop asks for hundreds together; without a limit they all start
 /// at once and the connections, the memory and the CPU are shared out among them.
-static IMAGE_FETCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(12);
+static IMAGE_FETCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(24);
 /// The longest one picture download may take before it counts as failed.
 /// How long the open channel's page may go unanswered before it is asked again on a new connection
 /// (`Client::get_hedged`). A page answers in a few hundred ms; a connection routed to a dead address hung about 7 s.

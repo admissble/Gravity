@@ -58,16 +58,9 @@ impl Root {
         let truncated_any = self.truncate_closed_channels();
         let open_trimmed = self.truncate_open_above_view();
         self.stores.presence.prune_background_guilds(self.guild, 1500);
-        // Cap unbounded fetched JSON metadata (profiles, apps, shop, quests) while retaining own profile.
+        // Cap unbounded fetched JSON metadata (profiles, apps, shop, quests) while retaining own profile and core picker/frecency state.
         if self.fetched.len() > 32 {
-            let own_key = self
-                .stores
-                .current_user
-                .as_ref()
-                .map(|me| format!("profile:{}", me.id));
-            self.fetched
-                .retain(|k, _| own_key.as_deref() == Some(k.as_str()));
-            self.fetched.shrink_to_fit();
+            self.retain_essential_fetched();
         }
         if self.forums.len() > 4 {
             let open = self.channel;
@@ -110,14 +103,7 @@ impl Root {
             generated.clear();
             generated.shrink_to_fit();
         }
-        let own_key = self
-            .stores
-            .current_user
-            .as_ref()
-            .map(|me| format!("profile:{}", me.id));
-        self.fetched
-            .retain(|k, _| own_key.as_deref() == Some(k.as_str()));
-        self.fetched.shrink_to_fit();
+        self.retain_essential_fetched();
         self.truncate_closed_channels();
         let empty = std::collections::HashSet::new();
         for key in self.images.evict(u64::MAX, &empty) {
@@ -126,6 +112,21 @@ impl Root {
         let _ = super::image_cache::sweep(cx);
         super::image_cache::drop_all(cx);
         crate::memory_trim::trim_idle();
+    }
+
+    fn retain_essential_fetched(&mut self) {
+        let own_key = self
+            .stores
+            .current_user
+            .as_ref()
+            .map(|me| format!("profile:{}", me.id));
+        self.fetched.retain(|k, _| {
+            own_key.as_deref() == Some(k.as_str())
+                || k == super::actions::FRECENCY_KEY
+                || k == super::gifs::TRENDING_KEY
+                || k == super::gifs::TRENDING_GIFS_KEY
+        });
+        self.fetched.shrink_to_fit();
     }
 
     /// Trims messages above the viewport in the open channel when scrolled at bottom so long sessions stay flat.

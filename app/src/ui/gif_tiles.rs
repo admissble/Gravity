@@ -37,19 +37,19 @@ static PAINT_ERRORS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 static LAST_BOUNDS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Decoded frames of every tile on screen together (posters, the frame shown and the frames decoded ahead).
-const TOTAL_DECODED: usize = 10 * 1024 * 1024;
+const TOTAL_DECODED: usize = 16 * 1024 * 1024;
 /// Maximum frames in a looping tile eligible for in-memory playback caching after round 1.
 const MAX_CACHED_LOOP_FRAMES: usize = 120;
 /// Maximum decoded RGBA bytes kept for one cached looping tile (small avatars, icons, and decorations).
 const MAX_CACHED_LOOP_BYTES: usize = 512 * 1024;
 /// Maximum simultaneous streaming GIF/APNG/WebP decoder threads so bursts never spike OS thread stacks.
-const MAX_ACTIVE_STREAMS: usize = 8;
+const MAX_ACTIVE_STREAMS: usize = 24;
 /// Maximum wake coalescing window between independent animation subsystems (nameplates and GIF tiles).
 const COALESCE_WINDOW: Duration = Duration::from_millis(34);
 /// Frames a playing tile's decoder may have ready ahead of the one shown.
 const AHEAD: usize = 2;
 /// Poster decodes running at once.
-const DECODING: usize = 3;
+const DECODING: usize = 6;
 /// Maximum concurrent animated GIF/WebP/APNG frame decode steps across all streaming tiles to prevent CPU spikes.
 const MAX_CONCURRENT_FRAME_DECODES: usize = 3;
 /// Wakes for the next frame fall on this grid (60 a second), so tiles with their own frame times share redraws.

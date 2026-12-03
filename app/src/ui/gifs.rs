@@ -14,8 +14,8 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-const TRENDING_KEY: &str = "gifs:trending";
-const TRENDING_GIFS_KEY: &str = "gifs:trending-gifs";
+pub(super) const TRENDING_KEY: &str = "gifs:trending";
+pub(super) const TRENDING_GIFS_KEY: &str = "gifs:trending-gifs";
 const SEARCH_PREFIX: &str = "gifs:search:";
 /// The Favorites tile's picture when nothing is favourited yet (the capture's `categoryFadeBlurple` tile).
 const FAVORITES_PICTURE: &str = "https://media.giphy.com/media/1TOSaJsWtnhe0/giphy.gif";

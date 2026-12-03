@@ -36,9 +36,9 @@ pub(super) const REST_MS: u64 = 10_000;
 /// How long a picture the server refused (a 404) rests before a new demand sends it again.
 pub(super) const REST_PERMANENT_MS: u64 = 300_000;
 /// Most encoded bytes kept for pictures not currently on screen.
-pub(super) const ENCODED_BUDGET: usize = 1536 * 1024;
+pub(super) const ENCODED_BUDGET: usize = 4 * 1024 * 1024;
 /// Off-screen encoded pictures untouched for this long are evicted even under `ENCODED_BUDGET`.
-pub(super) const ENCODED_IDLE_MS: u64 = 10_000;
+pub(super) const ENCODED_IDLE_MS: u64 = 20_000;
 /// Recently drawn or newly arrived pictures are kept across eviction ticks for at least this long.
 pub(super) const ENCODED_RECENT_MS: u64 = 5_000;
 /// Minimum elapsed time before `Images::get` rewrites a key's touch timestamp.
@@ -807,7 +807,7 @@ mod tests {
         images.insert_at("c".into(), dummy_image(3, 60), 3_000);
         images.insert_at("d".into(), dummy_image(4, 60), 9_000);
         // Synthetic picture without a remembered URL is never evicted.
-        images.insert_at("sprite:0".into(), dummy_image(5, 60), 1_000);
+        images.insert_at("synthetic:0".into(), dummy_image(5, 60), 1_000);
 
         let protected = HashSet::from([protected_id]);
         // Budget 200, total 300: `b` (t=2000) and `c` (t=3000) are oldest eligible; dropping both brings total to 180.
@@ -815,7 +815,7 @@ mod tests {
         assert_eq!(dropped, vec!["b".to_owned(), "c".to_owned()]);
         assert!(images.contains_key("a"), "on-screen picture stays");
         assert!(images.contains_key("d"), "recently inserted picture stays");
-        assert!(images.contains_key("sprite:0"), "non-URL picture stays");
+        assert!(images.contains_key("synthetic:0"), "non-URL picture stays");
         assert!(!images.contains_key("b"));
         assert!(!images.contains_key("c"));
     }
