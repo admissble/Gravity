@@ -31,6 +31,8 @@ const SMOOTHING: f32 = 0.1;
 const HISTORY: usize = 10;
 /// The level shown when nothing is measured: the official meters' floor.
 pub const FLOOR_DB: f32 = -100.0;
+/// Minimum level floor in automatic sensitivity mode so quiet residual noise/clicks cannot open the gate.
+const AUTO_FLOOR_DB: f32 = -58.0;
 
 /// The official `vadKrispActivationThreshold`, and what it becomes while Automatic Gain Control is on (754712 `t3`).
 const ACTIVATION: f32 = 0.5;
@@ -111,24 +113,33 @@ impl Gate {
         loudest(&decibels)
     }
 
-    /// The RNN detector's speech probability for the frame: the higher of its two 10 ms halves.
+    /// Resets detector history and smoothing after a mute/unmute or device gap.
+    pub fn reset(&mut self) {
+        self.smoothed = [0.0; BINS];
+        self.history = [false; HISTORY];
+        self.index = 0;
+        self.counter = 0;
+        self.silent = HISTORY;
+    }
+
+    /// The RNN detector's speech probability for the frame: mean of its two 10 ms halves so a single 10 ms click
+    /// transient cannot open the gate on its own.
     fn speech(&mut self, frame: &Frame) -> f32 {
-        frame
-            .as_chunks::<480>()
-            .0
-            .iter()
-            .map(|block| {
-                // WebRTC's float audio runs at FloatS16 range [-32768.0, 32767.0].
-                let scaled: [f32; 480] = block.map(|sample| {
-                    if sample.is_finite() {
-                        (sample * 32_768.0).clamp(-32_768.0, 32_767.0)
-                    } else {
-                        0.0
-                    }
-                });
-                self.vad.analyze(&scaled)
-            })
-            .fold(0.0, f32::max)
+        let mut sum = 0.0f32;
+        let mut count = 0usize;
+        for block in frame.as_chunks::<480>().0 {
+            // WebRTC's float audio runs at FloatS16 range [-32768.0, 32767.0].
+            let scaled: [f32; 480] = block.map(|sample| {
+                if sample.is_finite() {
+                    (sample * 32_768.0).clamp(-32_768.0, 32_767.0)
+                } else {
+                    0.0
+                }
+            });
+            sum += self.vad.analyze(&scaled);
+            count += 1;
+        }
+        if count > 0 { sum / count as f32 } else { 0.0 }
     }
 
     /// One frame through the detector: the level for the meters, and whether the frame goes out.
@@ -145,7 +156,7 @@ impl Gate {
             } else {
                 ACTIVATION
             };
-            self.speech(frame) >= activation
+            level > AUTO_FLOOR_DB && self.speech(frame) >= activation
         } else {
             level > prefs.threshold_db()
         };

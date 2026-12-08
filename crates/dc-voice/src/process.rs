@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 use sonora::{
     AudioProcessing, Config, StreamConfig,
     config::{
-        AdaptiveDigital, EchoCanceller, FixedDigital, GainController2, NoiseSuppression,
-        NoiseSuppressionLevel,
+        AdaptiveDigital, EchoCanceller, FixedDigital, GainController2, HighPassFilter,
+        MaxProcessingRate, NoiseSuppression, NoiseSuppressionLevel, Pipeline,
     },
 };
 use tracing::{debug, warn};
@@ -272,14 +272,14 @@ impl Deep {
         std::thread::Builder::new()
             .name("dc-voice-denoise".into())
             .spawn(move || {
-                // Match YapFast's DeepFilterNet 3 tuning:
-                // - `with_thresholds(-15.0, 35.0, 35.0)` keeps both ERB and deep-filtering stages active
-                //   on clean speech (libDF's default 20/30 dB thresholds skip DF on clean speech and dull it).
-                // - `with_atten_lim(30.0)` matches YapFast's default Medium strength (30 dB), preserving
-                //   natural vocal harmonics/breaths/laughs while suppressing fans and keyboards cleanly.
+                // DeepFilterNet 3 tuning:
+                // - `with_thresholds(-10.0, 35.0, 35.0)` zeroes low-SNR pure-noise frames cleanly while keeping DF active on speech.
+                // - `with_atten_lim(100.0)` disables raw noisy mixback so background noise/clicks aren't re-injected before AGC2.
+                // - `with_post_filter(0.02)` suppresses residual musical noise cleanly.
                 let params = df::tract::RuntimeParams::default_with_ch(1)
-                    .with_thresholds(-15.0, 35.0, 35.0)
-                    .with_atten_lim(30.0);
+                    .with_thresholds(-10.0, 35.0, 35.0)
+                    .with_atten_lim(100.0)
+                    .with_post_filter(0.02);
                 // The bundled DeepFilterNet 3 model (`default-model`); a bad archive panics here, which drops the
                 // channels and leaves the microphone as it is.
                 let mut model =
@@ -299,8 +299,14 @@ impl Deep {
                 while let Ok(message) = frames.recv() {
                     match message {
                         ToDeep::Reset => {
-                            if let Err(error) = model.init() {
-                                warn!("DeepFilterNet could not restart: {error}");
+                            // Rebuild DfTract instead of calling `model.init()`: libDF's `init()` clears
+                            // `rolling_spec_buf_y` without clearing `rolling_spec_buf_x`, shifting it by +50 ms
+                            // per reset (mute/unmute or peer rejoin MLS transition) and causing a delayed double-voice echo.
+                            match df::tract::DfTract::new(df::tract::DfParams::default(), &params) {
+                                Ok(fresh) => model = fresh,
+                                Err(error) => {
+                                    warn!("DeepFilterNet could not restart: {error}");
+                                }
                             }
                         }
                         ToDeep::Frame(sequence, mut frame) => {
@@ -382,6 +388,8 @@ impl Deep {
     }
 
     fn reset(&mut self) {
+        self.line = DelayLine::new(self.line.len);
+        while self.receive.try_recv().is_ok() {}
         let _ = self.send.try_send(ToDeep::Reset);
     }
 }
@@ -421,7 +429,7 @@ impl ClarityFilter {
         let mean_sq: f32 = wet.iter().map(|&s| s * s).sum::<f32>() / wet.len() as f32;
         let rms = mean_sq.sqrt();
         // Smooth gate: 0.0 in silence/noise floor, ramps smoothly to 1.0 during speech.
-        let activity = ((rms - 0.003) / 0.015).clamp(0.0, 1.0);
+        let activity = ((rms - 0.012) / 0.020).clamp(0.0, 1.0);
         // 1-pole HPF at ~3.5 kHz @ 48 kHz: alpha ≈ 0.68
         const ALPHA: f32 = 0.68;
         const AIR_BLEND: f32 = 0.16;
@@ -442,18 +450,18 @@ fn webrtc(config: Config) -> AudioProcessing {
         .build()
 }
 
-/// The official `automaticGainControlConfig` when on (754712 `eQ`): AGC2, digital only, 5 dB headroom, at most 50 dB
-/// of gain starting at 15, changing at most 6 dB a second, noise kept under -50 dBFS, no fixed gain.
+/// AGC2 digital gain configuration: conservative initial/max gain and -60 dBFS noise ceiling so residual
+/// background noise and keyboard clicks are not amplified into the voice gate.
 fn gain_config() -> Config {
     Config {
         gain_controller2: Some(GainController2 {
             input_volume_controller: false,
             adaptive_digital: Some(AdaptiveDigital {
                 headroom_db: 5.0,
-                max_gain_db: 50.0,
-                initial_gain_db: 15.0,
+                max_gain_db: 24.0,
+                initial_gain_db: 3.0,
                 max_gain_change_db_per_second: 6.0,
-                max_output_noise_level_dbfs: -50.0,
+                max_output_noise_level_dbfs: -60.0,
             }),
             fixed_digital: FixedDigital { gain_db: 0.0 },
         }),
@@ -462,14 +470,22 @@ fn gain_config() -> Config {
 }
 
 fn webrtc_config(settings: Settings) -> Config {
+    let hpf = settings.echo || settings.suppression != Suppression::None;
     Config {
+        pipeline: Pipeline {
+            maximum_internal_processing_rate: MaxProcessingRate::Rate48kHz,
+            ..Default::default()
+        },
+        high_pass_filter: hpf.then_some(HighPassFilter {
+            apply_in_full_band: true,
+        }),
         echo_canceller: settings.echo.then_some(EchoCanceller {
-            enforce_high_pass_filtering: false,
+            enforce_high_pass_filtering: true,
             transparent_mode: sonora::config::TransparentModeType::Hmm,
         }),
         noise_suppression: (settings.suppression == Suppression::Standard).then(|| {
             NoiseSuppression {
-                level: NoiseSuppressionLevel::Moderate,
+                level: NoiseSuppressionLevel::High,
                 ..Default::default()
             }
         }),
@@ -548,6 +564,9 @@ impl Processor {
         if let Some(deep) = &mut self.deep {
             deep.reset();
         }
+        if self.gain.is_some() {
+            self.gain = Some(webrtc(gain_config()));
+        }
         self.clarity.reset();
     }
 
@@ -578,7 +597,7 @@ impl Processor {
         };
         frame.iter_mut().for_each(clean);
         let dry_before_standard = (settings.suppression == Suppression::Standard).then_some(*frame);
-        let use_webrtc = settings.echo || settings.suppression == Suppression::Standard;
+        let use_webrtc = settings.echo || settings.suppression != Suppression::None;
         for block in frame.as_chunks_mut::<BLOCK>().0 {
             if use_webrtc {
                 let mut output = [0.0; BLOCK];

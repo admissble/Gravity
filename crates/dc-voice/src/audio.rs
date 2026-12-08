@@ -521,6 +521,7 @@ fn run(
             capturing = open;
             if open {
                 processor.reset();
+                voice.reset();
             }
             watcher.reset();
             if call {
