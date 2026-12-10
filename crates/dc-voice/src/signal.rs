@@ -17,21 +17,46 @@ pub(crate) const DAVE_PROTOCOL_VERSION: u64 = 1;
 /// the pinned bundle's list in `voice_op::close`; taken from Serein, which stops on it.
 pub(crate) const CLOSE_DISCONNECTED: u16 = 4014;
 
-/// Validates a voice gateway endpoint string (`host` or `host:port`) and returns `(host, port)`.
-/// Only non-empty `*.discord.media` hostnames are accepted so secrets and tokens never leave Discord media hosts.
-pub(crate) fn validate_endpoint_host(raw: &str) -> Result<(String, u16), &'static str> {
+/// Splits an optional safe `/path` from a voice endpoint string (`host[:port][/path]`), rejecting traversal (`..`)
+/// or invalid path characters.
+fn split_endpoint_host_and_path(raw: &str) -> Result<(&str, &str), &'static str> {
     if raw.is_empty()
         || raw.len() > 256
-        || raw.contains('/')
         || raw.contains('\\')
         || raw.contains('@')
         || raw.contains('?')
         || raw.contains('#')
+        || raw.contains("://")
         || raw.chars().any(|c| c.is_whitespace() || c.is_control())
     {
         return Err("Invalid Discord voice endpoint");
     }
-    let url = url::Url::parse(&format!("wss://{raw}/?v=9"))
+    let (host_port, path) = match raw.find('/') {
+        Some(idx) => (&raw[..idx], &raw[idx..]),
+        None => (raw, ""),
+    };
+    if host_port.is_empty() {
+        return Err("Invalid Discord voice endpoint");
+    }
+    if !path.is_empty() {
+        if path.split('/').any(|seg| seg == ".." || seg == ".") {
+            return Err("Invalid Discord voice endpoint");
+        }
+        if !path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.'))
+        {
+            return Err("Invalid Discord voice endpoint");
+        }
+    }
+    Ok((host_port, path))
+}
+
+/// Validates a voice gateway endpoint string (`host`, `host:port`, or `host[:port]/path`) and returns `(host, port)`.
+/// Only non-empty `*.discord.media` hostnames are accepted so secrets and tokens never leave Discord media hosts.
+pub(crate) fn validate_endpoint_host(raw: &str) -> Result<(String, u16), &'static str> {
+    let (host_port, _path) = split_endpoint_host_and_path(raw)?;
+    let url = url::Url::parse(&format!("wss://{host_port}/?v=9"))
         .map_err(|_| "Invalid Discord voice endpoint")?;
     let host = url.host_str().ok_or("Missing Discord voice host")?;
     if !url.username().is_empty() || url.password().is_some() {
@@ -53,17 +78,20 @@ pub(crate) fn validate_endpoint_host(raw: &str) -> Result<(String, u16), &'stati
     Ok((host.to_string(), port))
 }
 
-/// `wss://<endpoint>/?v=9`. Like Serein, only `*.discord.media` hosts receive the token.
+/// `wss://<endpoint>/?v=9` (or `wss://<host>[:<port>]<path>?v=9` for routed edge endpoints).
+/// Like Serein, only `*.discord.media` hosts receive the token.
 pub(crate) fn endpoint_url(raw: &str) -> Result<String, &'static str> {
     #[cfg(feature = "sim")]
     if crate::sim::active() {
         return crate::sim::endpoint_url(raw);
     }
+    let (_host_port, path) = split_endpoint_host_and_path(raw)?;
     let (host, port) = validate_endpoint_host(raw)?;
+    let suffix = if path.is_empty() { "/" } else { path };
     if port == 443 {
-        Ok(format!("wss://{host}/?v=9"))
+        Ok(format!("wss://{host}{suffix}?v=9"))
     } else {
-        Ok(format!("wss://{host}:{port}/?v=9"))
+        Ok(format!("wss://{host}:{port}{suffix}?v=9"))
     }
 }
 
@@ -614,6 +642,10 @@ mod tests {
         assert_eq!(
             endpoint_url("rotterdam1234.discord.media").unwrap(),
             "wss://rotterdam1234.discord.media/?v=9"
+        );
+        assert_eq!(
+            endpoint_url("enam.discord.media/c-fra01-abcd").unwrap(),
+            "wss://enam.discord.media/c-fra01-abcd?v=9"
         );
         for bad in [
             "",

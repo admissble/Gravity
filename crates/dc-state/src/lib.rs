@@ -2821,7 +2821,8 @@ impl Stores {
                         .or_else(|| s.strip_prefix("ws://"))
                         .or_else(|| s.strip_prefix("http://"))
                         .unwrap_or(s);
-                    let s = s.split(['/', '?', '#']).next().unwrap_or("").trim();
+                    let s = s.split(['?', '#']).next().unwrap_or("").trim();
+                    let s = s.trim_end_matches('/');
                     let s = s.strip_suffix(":0").unwrap_or(s);
                     (!s.is_empty()).then(|| s.to_owned())
                 });

@@ -3672,7 +3672,7 @@ dependencies = [
 
 [[package]]
 name = "gravity"
-version = "1.0.11"
+version = "1.0.12"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
