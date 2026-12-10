@@ -706,7 +706,13 @@ pub(crate) async fn run(
 ) -> Result<DisconnectReason, &'static str> {
     #[cfg(feature = "sim")]
     let _live = crate::sim::Live::call();
-    let url = signal::endpoint_url(&credentials.endpoint)?;
+    let url = signal::endpoint_url(&credentials.endpoint).inspect_err(|reason| {
+        warn!(
+            endpoint = %credentials.endpoint,
+            reason,
+            "rejected Discord voice endpoint"
+        );
+    })?;
     if controls.borrow_and_update().disconnect {
         return Ok(DisconnectReason::Requested);
     }

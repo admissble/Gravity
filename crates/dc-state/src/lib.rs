@@ -2813,8 +2813,20 @@ impl Stores {
                 } else {
                     id(&data["guild_id"])
                 };
+                let endpoint = text(&data["endpoint"]).and_then(|raw| {
+                    let s = raw.trim();
+                    let s = s
+                        .strip_prefix("wss://")
+                        .or_else(|| s.strip_prefix("https://"))
+                        .or_else(|| s.strip_prefix("ws://"))
+                        .or_else(|| s.strip_prefix("http://"))
+                        .unwrap_or(s);
+                    let s = s.split(['/', '?', '#']).next().unwrap_or("").trim();
+                    let s = s.strip_suffix(":0").unwrap_or(s);
+                    (!s.is_empty()).then(|| s.to_owned())
+                });
                 if let (Some(guild_id), Some(endpoint), Some(token)) =
-                    (guild, text(&data["endpoint"]), text(&data["token"]))
+                    (guild, endpoint, text(&data["token"]))
                 {
                     self.voice_server = Some(VoiceServer {
                         guild_id,
