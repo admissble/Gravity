@@ -165,9 +165,19 @@ impl Root {
                         .mr(px(32.))
                         .flex()
                         .flex_col()
-                        .child(div().size(px(80.)).rounded_full().children(
-                            avatar.map(|picture| img(picture).size(px(80.)).rounded_full()),
-                        ))
+                        .child(
+                            div()
+                                .relative()
+                                .size(px(80.))
+                                .rounded_full()
+                                .children(avatar.map(|picture| {
+                                    img(picture)
+                                        .size(px(80.))
+                                        .rounded_full()
+                                        .object_fit(gpui::ObjectFit::Cover)
+                                }))
+                                .children(self.avatar_decoration_overlay(&user, 80., cx)),
+                        )
                         .child(
                             div()
                                 .mt(px(8.))

@@ -1221,7 +1221,7 @@ pub(crate) async fn run(
                             outbound_audio_frames += 1;
                             sent_voice.push(frame);
                             for (sample, pair) in frame.iter().zip(stereo.as_chunks_mut::<2>().0) {
-                                let sample = if sample.is_finite() { sample.clamp(-1.0, 1.0) } else { 0.0 };
+                                let sample = if sample.is_finite() { *sample } else { 0.0 };
                                 pair[0] = sample;
                                 pair[1] = sample;
                             }

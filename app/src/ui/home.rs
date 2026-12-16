@@ -463,10 +463,12 @@ impl Root {
                                             img(image)
                                                 .size(px(32.))
                                                 .rounded_full()
+                                                .object_fit(gpui::ObjectFit::Cover)
                                                 .into_any_element()
                                         })
                                     },
                                 ))
+                                .children(self.avatar_decoration_overlay(&recipient, 32., cx))
                                 // `r.isSystemUser() || (n = ...)`: the system account's avatar has no status.
                                 .when(!system || typing, |this| {
                                     this.child(super::typing_avatar::status_corner(

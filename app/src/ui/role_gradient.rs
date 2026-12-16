@@ -123,7 +123,7 @@ impl RenderOnce for GradientName {
             std::slice::from_ref(&whole),
             None,
         );
-        let offset = if self.animate {
+        let offset = if self.animate && window.is_window_active() {
             window.request_animation_frame();
             slide(started().elapsed().as_secs_f32())
         } else {

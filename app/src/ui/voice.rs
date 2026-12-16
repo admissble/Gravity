@@ -1969,9 +1969,13 @@ impl Root {
                             .size(px(24.))
                             .rounded_full()
                             .relative()
-                            .children(
-                                avatar.map(|picture| img(picture).size(px(24.)).rounded_full()),
-                            )
+                            .children(avatar.map(|picture| {
+                                img(picture)
+                                    .size(px(24.))
+                                    .rounded_full()
+                                    .object_fit(gpui::ObjectFit::Cover)
+                            }))
+                            .children(self.avatar_decoration_overlay(&user, 24., cx))
                             // The ring is drawn over the avatar: a 3px `--background-base-lower` inset shadow
                             // under a 2px `--status-speaking` one (module 556525), both under a 50ms transition.
                             .child({

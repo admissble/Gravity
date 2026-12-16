@@ -113,13 +113,16 @@ impl Gate {
         loudest(&decibels)
     }
 
-    /// Resets detector history and smoothing after a mute/unmute or device gap.
+    /// Resets detector history, RNN VAD state, and smoothing after a mute/unmute or device gap.
     pub fn reset(&mut self) {
         self.smoothed = [0.0; BINS];
+        self.vad = VoiceActivityDetectorWrapper::new(sonora_simd::detect_backend(), 48_000);
         self.history = [false; HISTORY];
         self.index = 0;
         self.counter = 0;
         self.silent = HISTORY;
+        self.released_at = None;
+        self.held_before = false;
     }
 
     /// The RNN detector's speech probability for the frame: mean of its two 10 ms halves so a single 10 ms click

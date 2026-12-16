@@ -1416,6 +1416,7 @@ impl Attachment {
             || extension.eq_ignore_ascii_case("webm")
             || extension.eq_ignore_ascii_case("mov")
             || extension.eq_ignore_ascii_case("qt")
+            || extension.eq_ignore_ascii_case("mkv")
     }
 
     /// Module 949244 (`NI`): video flagged `IS_CLIP` (`1 << 2`).

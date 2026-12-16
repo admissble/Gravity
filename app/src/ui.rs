@@ -14147,7 +14147,7 @@ fn avatar_source(user: &User) -> (String, String) {
         Some(hash) => (
             format!("avatar:{}:{hash}", user.id),
             format!(
-                "https://cdn.discordapp.com/avatars/{}/{hash}.webp?size=80",
+                "https://cdn.discordapp.com/avatars/{}/{hash}.webp?size=160",
                 user.id
             ),
         ),
@@ -14162,7 +14162,7 @@ fn avatar_source(user: &User) -> (String, String) {
 }
 
 /// The side of the account avatar file every row asks for (`avatar_source`).
-const AVATAR_ROW_SIDE: u32 = 80;
+const AVATAR_ROW_SIDE: u32 = 160;
 /// The side of the server avatar file every row asks for (`Member::avatar_url`).
 const MEMBER_ROW_SIDE: u32 = 128;
 

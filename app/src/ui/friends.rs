@@ -709,7 +709,11 @@ impl Root {
                             .live_avatar(user, 32., self.avatar_hovered(&group), cx)
                             .or_else(|| {
                                 avatar.map(|image| {
-                                    img(image).size(px(32.)).rounded_full().into_any_element()
+                                    img(image)
+                                        .size(px(32.))
+                                        .rounded_full()
+                                        .object_fit(gpui::ObjectFit::Cover)
+                                        .into_any_element()
                                 })
                             });
                         let loading_avatar = picture.is_none();
@@ -720,6 +724,7 @@ impl Root {
                                 this.rounded_full().bg(color("--background-mod-subtle"))
                             })
                             .children(picture)
+                            .children(self.avatar_decoration_overlay(user, 32., cx))
                             .when(kind == RELATIONSHIP_FRIEND, |this| {
                                 this.child(status_dot(&status, "--background-base-lower"))
                             })

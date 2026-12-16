@@ -212,21 +212,34 @@ pub(crate) fn embed_link_expiring(url: &str, now_ms: u64) -> bool {
 /// are cleared and fetched again on its select (module 123363), so its pictures come with fresh links.
 pub(crate) fn message_links_expiring(message: &dc_state::Message, now_ms: u64) -> bool {
     let media = |media: &Option<dc_state::EmbedMedia>| {
-        media
-            .as_ref()
-            .is_some_and(|media| embed_link_expiring(&media.url, now_ms))
+        media.as_ref().is_some_and(|media| {
+            embed_link_expiring(&media.url, now_ms)
+                || media
+                    .proxy_url
+                    .as_deref()
+                    .is_some_and(|proxy| attachment_link_expiring(proxy, now_ms))
+        })
     };
-    message
-        .attachments
-        .iter()
-        .any(|attachment| attachment_link_expiring(&attachment.url, now_ms))
-        || message.embeds.iter().any(|embed| {
+    let check_attachments = |attachments: &[dc_state::Attachment]| {
+        attachments.iter().any(|attachment| {
+            attachment_link_expiring(&attachment.url, now_ms)
+                || attachment_link_expiring(&attachment.proxy_url, now_ms)
+        })
+    };
+    let check_embeds = |embeds: &[dc_state::Embed]| {
+        embeds.iter().any(|embed| {
             media(&embed.image)
                 || embed
                     .images
                     .iter()
                     .any(|image| embed_link_expiring(&image.url, now_ms))
                 || media(&embed.video)
+        })
+    };
+    check_attachments(&message.attachments)
+        || check_embeds(&message.embeds)
+        || message.forwarded_copy().is_some_and(|fwd| {
+            check_attachments(&fwd.attachments) || check_embeds(&fwd.embeds)
         })
 }
 

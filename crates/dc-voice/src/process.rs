@@ -596,7 +596,9 @@ impl Processor {
             return;
         };
         frame.iter_mut().for_each(clean);
-        let dry_before_standard = (settings.suppression == Suppression::Standard).then_some(*frame);
+        let dry_before_standard =
+            (settings.suppression == Suppression::Standard && !settings.echo && !settings.room_echo)
+                .then_some(*frame);
         let use_webrtc = settings.echo || settings.suppression != Suppression::None;
         for block in frame.as_chunks_mut::<BLOCK>().0 {
             if use_webrtc {

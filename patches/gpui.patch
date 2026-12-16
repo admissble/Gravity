@@ -1400,7 +1400,7 @@ index 37418510d9..b68f3d94ec 100644
                      element
                  });
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 4e2e1a798c..17819abef4 100644
+index 4e2e1a798c..bc8166de33 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -8,8 +8,8 @@ use crate::subscription::SingleSubscriberSet;
@@ -2555,14 +2555,22 @@ index 4e2e1a798c..17819abef4 100644
          let visible_bounds = bounds.intersect(&image_bounds);
          if visible_bounds.size.width <= Pixels::ZERO || visible_bounds.size.height <= Pixels::ZERO {
              return Ok(());
-@@ -5319,23 +6083,48 @@ impl Window {
+@@ -5319,23 +6083,56 @@ impl Window {
              return Ok(());
          }
  
 +        // A still picture drawn much smaller than it is gets a copy scaled down once with an area filter. The
 +        // sampler has no mip levels, so a picture shown at less than about three quarters of its size skips source
 +        // pixels and looks jagged and oversharp (an 80px avatar in a 32px circle).
-+        let fit = self.image_fit(&data, frame_index, image_bounds.size);
++        let scale = self.scale_factor();
++        let fit = self.image_fit(
++            &data,
++            frame_index,
++            size(
++                image_bounds.size.width * scale,
++                image_bounds.size.height * scale,
++            ),
++        );
          let params = RenderImageParams {
              image_id: data.id,
              frame_index,
@@ -2611,7 +2619,7 @@ index 4e2e1a798c..17819abef4 100644
  
          let visible_bounds_snapped = self.snap_bounds(visible_bounds);
  
-@@ -5411,7 +6200,7 @@ impl Window {
+@@ -5411,7 +6208,7 @@ impl Window {
  
          self.invalidator.debug_assert_paint();
  
@@ -2620,7 +2628,7 @@ index 4e2e1a798c..17819abef4 100644
          let content_mask = self.snapped_content_mask();
          self.next_frame.scene.insert_primitive(PaintSurface {
              order: 0,
-@@ -5421,15 +6210,61 @@ impl Window {
+@@ -5421,15 +6218,61 @@ impl Window {
          });
      }
  
@@ -2682,7 +2690,7 @@ index 4e2e1a798c..17819abef4 100644
          }
  
          Ok(())
-@@ -5444,6 +6279,7 @@ impl Window {
+@@ -5444,6 +6287,7 @@ impl Window {
                      &RenderImageParams {
                          image_id: data.id,
                          frame_index,
@@ -2690,7 +2698,7 @@ index 4e2e1a798c..17819abef4 100644
                      }
                      .into(),
                  )
-@@ -5525,6 +6361,7 @@ impl Window {
+@@ -5525,6 +6369,7 @@ impl Window {
      pub fn layout_bounds(&mut self, layout_id: LayoutId) -> Bounds<Pixels> {
          self.invalidator.debug_assert_prepaint();
  
@@ -2698,7 +2706,7 @@ index 4e2e1a798c..17819abef4 100644
          let scale_factor = self.scale_factor();
          let mut bounds = self
              .layout_engine
-@@ -5864,6 +6701,7 @@ impl Window {
+@@ -5864,6 +6709,7 @@ impl Window {
      /// Dispatch a mouse, keyboard, or touch event on the window.
      #[profiling::function]
      pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
@@ -2706,7 +2714,7 @@ index 4e2e1a798c..17819abef4 100644
          #[cfg(feature = "profiler")]
          self.window_profiler.begin_input(event.kind_name());
          let update_count_before = self.invalidator.update_count();
-@@ -6925,14 +7763,31 @@ impl Window {
+@@ -6925,14 +7771,31 @@ impl Window {
  
      /// Minimize the current window at the platform level.
      pub fn minimize_window(&self) {
@@ -2738,7 +2746,7 @@ index 4e2e1a798c..17819abef4 100644
      /// Toggle simple (borderless) fullscreen, where the window covers the entire
      /// screen including the menu bar and, on notched displays, the area around the
      /// notch. Unlike [`Window::toggle_fullscreen`], this does not move the window
-@@ -10677,4 +11532,121 @@ mod inspector_tests {
+@@ -10677,4 +11540,121 @@ mod inspector_tests {
          })
          .expect("closed inspector has no bookkeeping and no style overrides");
      }
