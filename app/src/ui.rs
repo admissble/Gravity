@@ -14182,7 +14182,7 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "capture")]
         crate::perf::RENDERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.video.scale.set(window.scale_factor());
+        self.video.scale.set(window.scale_factor() * self.zoom_factor());
         // Autoscroll takes the mouse (Blink's `AutoscrollController`): no message keeps its hover bar while it is on.
         if autoscroll::active(&self.autoscroll) {
             self.hovered = None;

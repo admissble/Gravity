@@ -227,10 +227,9 @@ pub enum ProcessPriority {
     High = -2,
 }
 
-/// What the official client asks for while a voice or stream connection exists: the `2026-02-process-boost-on-voice`
-/// experiment's default (module 921747), passed to `connect`; module 31595 sets it when a connection is added and
-/// puts the process back to `NORMAL` when the last one goes.
-pub const CONNECTED_PRIORITY: ProcessPriority = ProcessPriority::High;
+/// Keep the process at `Normal` priority while connected so Gravity's UI, video decode, and D3D11 work
+/// never preempt foreground games (`NORMAL_PRIORITY_CLASS`) and drop game FPS.
+pub const CONNECTED_PRIORITY: ProcessPriority = ProcessPriority::Normal;
 
 /// The Windows priority class for a level; the native utilities call `SetPriorityClass` with it.
 #[cfg(windows)]
@@ -314,27 +313,25 @@ mod tests {
             BELOW_NORMAL_PRIORITY_CLASS
         );
         assert_eq!(priority_class(ProcessPriority::Low), IDLE_PRIORITY_CLASS);
-        assert_eq!(CONNECTED_PRIORITY, ProcessPriority::High);
+        assert_eq!(CONNECTED_PRIORITY, ProcessPriority::Normal);
     }
 
     #[cfg(windows)]
     #[test]
-    fn the_process_is_high_while_a_connection_is_held_and_normal_after() {
+    fn the_process_stays_normal_while_a_connection_is_held_and_after() {
         use windows::Win32::System::Threading::{GetCurrentProcess, GetPriorityClass};
         // SAFETY: a plain query of the current process.
         let class = || unsafe { GetPriorityClass(GetCurrentProcess()) };
         let first = ConnectedPriority::acquire();
         let second = ConnectedPriority::acquire();
-        assert_eq!(class(), HIGH_PRIORITY_CLASS_VALUE);
+        assert_eq!(class(), NORMAL_PRIORITY_CLASS_VALUE);
         drop(first);
-        assert_eq!(class(), HIGH_PRIORITY_CLASS_VALUE);
+        assert_eq!(class(), NORMAL_PRIORITY_CLASS_VALUE);
         drop(second);
         assert_eq!(ConnectedPriority::held(), 0);
         assert_eq!(class(), NORMAL_PRIORITY_CLASS_VALUE);
     }
 
-    #[cfg(windows)]
-    const HIGH_PRIORITY_CLASS_VALUE: u32 = 0x80;
     #[cfg(windows)]
     const NORMAL_PRIORITY_CLASS_VALUE: u32 = 0x20;
 
