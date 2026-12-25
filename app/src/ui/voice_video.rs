@@ -578,20 +578,6 @@ impl Root {
             self.video.images.redo(&key);
         }
         let now = std::time::Instant::now();
-        // When unfocused (e.g. gaming on another monitor while watching a friend's stream), cap video tile
-        // conversions/uploads to 30 fps so Gravity's CPU/GPU work doesn't contend with the foreground game.
-        if client_inactive && !pause_all {
-            static LAST_UNFOCUSED: std::sync::Mutex<Option<std::time::Instant>> =
-                std::sync::Mutex::new(None);
-            if let Ok(mut last) = LAST_UNFOCUSED.lock() {
-                if let Some(prev) = *last
-                    && now.saturating_duration_since(prev) < std::time::Duration::from_millis(33)
-                {
-                    return;
-                }
-                *last = Some(now);
-            }
-        }
         for (key, seq, picture, colour) in self.video.frames.pending(&mut self.video.images, paused)
         {
             let fit = self
